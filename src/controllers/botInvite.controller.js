@@ -1,8 +1,9 @@
 import { BotInvite, generateInviteCode } from "../models/BotInvite.js"
 import { ParentLink } from "../models/ParentLink.js"
 import { StudentClaim } from "../models/StudentClaim.js"
-import { User } from "../models/User.js"
-import { findStudentById } from "../services/student.service.js"
+import { Notification } from "../models/Notification.js"
+import { notify } from "../services/notification.service.js"
+import { recordAudit } from "../services/audit.service.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import {
@@ -129,4 +130,75 @@ export const listClaims = asyncHandler(async (req, res) => {
       status: claimStatus(c),
     })),
   )
+})
+
+function serializeParentMessage(note) {
+  return {
+    id: note._id,
+    studentId: note.studentId,
+    title: note.title,
+    message: note.message,
+    sentByName: note.data?.sentByName ?? null,
+    parentCount: note.data?.parentCount ?? null,
+    createdAt: note.createdAt,
+  }
+}
+
+/** Staff: send a Telegram message to connected parents of a student. */
+export const sendParentMessage = asyncHandler(async (req, res) => {
+  const { studentId, title, message } = req.body
+  const student = await assertStudentInOrg(studentId, req)
+  if (!student) throw ApiError.notFound("Student not found")
+
+  const parentCount = await ParentLink.countDocuments({
+    ...tenantFilter(req),
+    studentId,
+  })
+  if (parentCount === 0) {
+    throw ApiError.badRequest("No parents connected for this student")
+  }
+
+  const note = await notify(student._id, {
+    type: "system",
+    title: String(title).trim(),
+    message: String(message).trim(),
+    data: {
+      toParents: true,
+      sentBy: req.user.id,
+      sentByName: req.user.name,
+      parentCount,
+    },
+  })
+
+  await recordAudit({
+    req,
+    action: "notify",
+    category: "students",
+    targetType: "student",
+    targetId: student._id,
+    targetLabel: student.name,
+    details: { channel: "parent_telegram", title: note.title, parentCount },
+  })
+
+  res.status(201).json(serializeParentMessage(note))
+})
+
+/** Staff: history of messages sent to parents for a student. */
+export const listParentMessages = asyncHandler(async (req, res) => {
+  const studentId = req.query.studentId
+  if (!studentId) throw ApiError.badRequest("studentId is required")
+
+  const student = await assertStudentInOrg(studentId, req)
+  if (!student) throw ApiError.notFound("Student not found")
+
+  const rows = await Notification.find({
+    ...tenantFilter(req),
+    studentId,
+    "data.toParents": true,
+  })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean()
+
+  res.json(rows.map(serializeParentMessage))
 })

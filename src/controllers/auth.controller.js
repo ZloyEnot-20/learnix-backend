@@ -113,8 +113,11 @@ export const me = asyncHandler(async (req, res) => {
         name: "Guest",
         type: "guest",
         isPremium: false,
+        locale: "uz",
         avatarUrl: null,
         permissions: [],
+        role: null,
+        teaches: false,
       },
       orgStatus: null,
     })
@@ -125,7 +128,47 @@ export const me = asyncHandler(async (req, res) => {
   if (!user) throw ApiError.unauthorized()
   if (user.deletedAt) throw ApiError.forbidden("This account has been deactivated")
   const orgStatus = await orgStatusFor(user)
-  res.json({ user: user.toSafeJSON(), orgStatus })
+  const { resolveUserAccess } = await import("../services/rbac.service.js")
+  const access = await resolveUserAccess(user)
+  const safe = user.toSafeJSON()
+  res.json({
+    user: {
+      ...safe,
+      role: access.role,
+      teaches: access.teaches,
+      permissions: access.permissions,
+      legacyPermissions: access.legacyPermissions,
+    },
+    orgStatus,
+  })
+})
+
+export const updateMe = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user.id)
+  if (!user) throw ApiError.unauthorized()
+  if (user.deletedAt) throw ApiError.forbidden("This account has been deactivated")
+
+  const { locale } = req.body
+  if (locale !== undefined) {
+    const { normalizeLocale } = await import("../constants/locales.js")
+    user.locale = normalizeLocale(locale)
+  }
+  await user.save()
+
+  const { resolveUserAccess } = await import("../services/rbac.service.js")
+  const access = await resolveUserAccess(user)
+  const orgStatus = await orgStatusFor(user)
+  const safe = user.toSafeJSON()
+  res.json({
+    user: {
+      ...safe,
+      role: access.role,
+      teaches: access.teaches,
+      permissions: access.permissions,
+      legacyPermissions: access.legacyPermissions,
+    },
+    orgStatus,
+  })
 })
 
 export const guest = asyncHandler(async (_req, res) => {

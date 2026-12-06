@@ -5,6 +5,7 @@ import {
   getDashboardStats,
   listTeachersOverview,
   listHomeworkReviewQueue,
+  listOnlineUsers,
   sendBroadcast,
   listBroadcastHistory,
   listAdminAlerts,
@@ -15,6 +16,11 @@ import {
 export const dashboard = asyncHandler(async (req, res) => {
   const stats = await getDashboardStats(tenantFilter(req))
   res.json(stats)
+})
+
+export const onlineUsers = asyncHandler(async (req, res) => {
+  const rows = await listOnlineUsers(tenantFilter(req))
+  res.json(rows)
 })
 
 export const teachers = asyncHandler(async (req, res) => {

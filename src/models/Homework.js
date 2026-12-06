@@ -7,11 +7,17 @@ const homeworkSchema = new mongoose.Schema(
     orgId: { type: String, required: true, index: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, default: "", trim: true },
+    /**
+     * English skill type (optional for non-English groups).
+     * Curriculum subject lives in curriculumSubjectId (LX-33).
+     */
     subject: {
       type: String,
       enum: ["reading", "listening", "writing", "speaking", "grammar", "vocabulary"],
-      required: true,
+      required: false,
     },
+    /** Subject from org catalog (= group subject). */
+    curriculumSubjectId: { type: String, ref: "Subject" },
     groupId: { type: String, ref: "Group", required: true },
     dueAt: { type: Date, required: true },
     estimatedMinutes: { type: Number, default: 0, min: 0 },

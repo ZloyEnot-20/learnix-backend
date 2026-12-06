@@ -21,10 +21,16 @@ import liveLessonRoutes from "./live-lesson.routes.js"
 import issueReportRoutes from "./issueReport.routes.js"
 import adminRoutes from "./admin.routes.js"
 import debugRoutes from "./debug.routes.js"
+import subjectRoutes from "./subject.routes.js"
+import roleRoutes from "./role.routes.js"
+import leadRoutes from "./lead.routes.js"
 
 const router = Router()
 
 router.use("/auth", authRoutes)
+router.use("/subjects", subjectRoutes)
+router.use("/roles", roleRoutes)
+router.use("/leads", leadRoutes)
 router.use("/groups", groupRoutes)
 router.use("/students", studentRoutes)
 router.use("/homework", homeworkRoutes)

@@ -470,13 +470,47 @@ function computeSpeakingDimensions(submissions, now) {
   return result
 }
 
-function speakingScoreFromDimensions(dimensions, topicStats, submissions) {
+function speakingScoreFromDimensions(dimensions, topicStats, levelCoverage = {}) {
   const dimValues = Object.values(dimensions).filter((v) => v > 0)
   if (dimValues.length) {
     return Math.round(dimValues.reduce((a, b) => a + b, 0) / dimValues.length)
   }
-  const skill = computeSkillScore(topicStats)
+  const skill = computeSkillScore(topicStats, levelCoverage)
   return skill.score
+}
+
+/**
+ * Convert a teacher-graded speaking submission into a topic attempt.
+ * Never uses answeredCount (recordings submitted ≠ correct answers).
+ * @returns {{ correct: number, total: number } | null}
+ */
+function speakingAttemptFromGradedSubmission(sub) {
+  if (!sub?.attempt) return null
+
+  const dimScores = []
+  for (const m of sub.attempt.mistakes ?? []) {
+    const before = dimScores.length
+    if (m.grammarScore != null) dimScores.push(m.grammarScore)
+    if (m.vocabularyScore != null) dimScores.push(m.vocabularyScore)
+    if (m.fluencyScore != null) dimScores.push(m.fluencyScore)
+    if (m.pronunciationScore != null) dimScores.push(m.pronunciationScore)
+    if (dimScores.length === before && typeof m.score === "number") {
+      dimScores.push((m.score / 9) * 10)
+    }
+  }
+
+  let score10 = null
+  if (dimScores.length) {
+    score10 = dimScores.reduce((a, b) => a + b, 0) / dimScores.length
+  } else if (typeof sub.score === "number") {
+    score10 = (sub.score / 9) * 10
+  }
+
+  if (score10 == null || Number.isNaN(score10)) return null
+
+  const total = Math.max(1, sub.attempt.totalQuestions ?? 1)
+  const clamped = Math.max(0, Math.min(10, score10))
+  return { correct: (clamped / 10) * total, total }
 }
 
 /**
@@ -705,13 +739,16 @@ async function collectTopicData(studentId) {
     }
 
     if (sub.subject === "speaking") {
+      const graded = speakingAttemptFromGradedSubmission(sub)
+      if (!graded) continue
       const slug = sub.topic ?? "speaking"
       const acc = ensureSpeaking(slug, sub.homeworkTitle ?? slug)
-      const answered = sub.attempt.answeredCount ?? correct
-      addAttempt(acc, answered, total, at, 1.5)
+      addAttempt(acc, graded.correct, graded.total, at, 1.5)
     }
   }
 
+  // Practice grammar: ExerciseEvent is canonical. StudentActivity mirrors the same
+  // recordEvent() write and must not be double-counted.
   for (const e of events) {
     const acc = ensureGrammar(e.topic, e.title)
     const lw = topicLevelWeight(grammarTopicLevel(e.topic))
@@ -721,13 +758,14 @@ async function collectTopicData(studentId) {
   for (const a of activities) {
     if (a.correctCount == null && a.totalQuestions == null) continue
     const at = a.at
-    if (a.category === "grammar" || a.subject === "grammar") {
-      const topic = a.metadata?.topic ?? a.materialSlug
-      if (!topic) continue
-      const acc = ensureGrammar(topic, a.materialTitle ?? topic)
-      addAttempt(acc, a.correctCount, a.totalQuestions, at, topicLevelWeight(grammarTopicLevel(topic)))
-    }
+
+    // Grammar activities duplicate ExerciseEvent (recordEvent writes both).
+    if (a.category === "grammar" || a.subject === "grammar") continue
+
     if (a.category === "vocabulary" || a.subject === "vocabulary") {
+      // Homework / control-work vocab already counted via Submission / ControlWorkSubmission.
+      if (a.source === "homework" || a.source === "control_work") continue
+
       const slug = a.materialSlug ?? "unknown"
       const deck = deckMap.get(slug)
       const acc = ensureVocab(
@@ -748,7 +786,10 @@ async function collectTopicData(studentId) {
     }
   }
 
+  // Word taps from reviews only. Quiz taps are already represented by
+  // StudentActivity vocab.quiz_complete (correct/total for the whole quiz).
   for (const w of wordEvents) {
+    if (w.source === "quiz") continue
     const deck = deckMap.get(w.deckSlug)
     const acc = ensureVocab(
       w.deckSlug,
@@ -804,8 +845,13 @@ async function collectTopicData(studentId) {
         vocabularyAudit.sources.controlWork.questions += totalQuestions ?? 0
       }
       if (step.subject === "speaking") {
+        const graded = speakingAttemptFromGradedSubmission({
+          score: stepResult.score ?? cws.score,
+          attempt: stepResult.attempt,
+        })
+        if (!graded) continue
         const acc = ensureSpeaking(step.exerciseSlug ?? "speaking", step.title)
-        addAttempt(acc, stepResult.attempt.answeredCount ?? correctCount, totalQuestions, at, 1.5)
+        addAttempt(acc, graded.correct, graded.total, at, 1.5)
       }
     }
   }
@@ -819,12 +865,14 @@ async function collectTopicData(studentId) {
   }
 }
 
-function buildSkillProfile(topicMap, levelCoverage = {}, speakingDimensions = null) {
-  const topicStats = [...topicMap.values()]
+function topicStatsFromMap(topicMap) {
+  return [...topicMap.values()]
     .map((acc) => computeTopicStats(acc))
     .filter(Boolean)
     .sort((a, b) => b.weightedAccuracy - a.weightedAccuracy)
+}
 
+function buildSkillProfileFromStats(topicStats, levelCoverage = {}, speakingDimensions = null) {
   const { score, confidence, level, hasData } = computeSkillScore(topicStats, levelCoverage)
   const profile = {
     score,
@@ -838,6 +886,10 @@ function buildSkillProfile(topicMap, levelCoverage = {}, speakingDimensions = nu
     profile.dimensions = speakingDimensions
   }
   return profile
+}
+
+function buildSkillProfile(topicMap, levelCoverage = {}, speakingDimensions = null) {
+  return buildSkillProfileFromStats(topicStatsFromMap(topicMap), levelCoverage, speakingDimensions)
 }
 
 function buildFilteredTopicMap(topicMap, allowedSources) {
@@ -887,26 +939,27 @@ export async function recomputeStudentLanguageProfile(studentId) {
   const approvedSpeakingCount = countApprovedSpeakingAssessments(speakingSubmissions)
   const speakingConf = speakingConfidenceFromAssessments(approvedSpeakingCount)
 
-  const grammarDraft = buildSkillProfile(grammarTopics)
-  const vocabularyDraft = buildSkillProfile(vocabTopics)
-  const levelCoverage = computeLevelCoverage(grammarDraft.topics, vocabularyDraft.topics)
-
-  const grammar = buildSkillProfile(grammarTopics, levelCoverage)
-  const vocabulary = buildSkillProfile(vocabTopics, levelCoverage)
-  // Override vocabulary "mastered" to depend on word streak mastery (not quiz completion).
+  // Deck mastery must be applied before score / levelCoverage so flags match the math.
   const deckProgress = await StudentDeckProgress.find({ studentId })
     .select("deckSlug wordsMastered totalWords")
     .lean()
   const deckProgressBySlug = new Map(deckProgress.map((d) => [d.deckSlug, d]))
-  vocabulary.topics = applyVocabDeckMastery(vocabulary.topics ?? [], deckProgressBySlug)
-  const speakingTopicsStats = [...speakingTopics.values()]
-    .map((acc) => computeTopicStats(acc))
-    .filter(Boolean)
 
-  const speakingBase = buildSkillProfile(speakingTopics, levelCoverage)
+  const grammarDraftTopics = topicStatsFromMap(grammarTopics)
+  const vocabularyDraftTopics = applyVocabDeckMastery(
+    topicStatsFromMap(vocabTopics),
+    deckProgressBySlug,
+  )
+  const levelCoverage = computeLevelCoverage(grammarDraftTopics, vocabularyDraftTopics)
+
+  const grammar = buildSkillProfileFromStats(grammarDraftTopics, levelCoverage)
+  const vocabulary = buildSkillProfileFromStats(vocabularyDraftTopics, levelCoverage)
+  const speakingTopicsStats = topicStatsFromMap(speakingTopics)
+
+  const speakingBase = buildSkillProfileFromStats(speakingTopicsStats, levelCoverage)
   const speaking = {
     ...speakingBase,
-    score: speakingScoreFromDimensions(speakingDimensions, speakingTopicsStats, speakingSubmissions),
+    score: speakingScoreFromDimensions(speakingDimensions, speakingTopicsStats, levelCoverage),
     dimensions: speakingDimensions,
     hasData:
       speakingBase.hasData ||
@@ -1045,23 +1098,34 @@ export async function getStudentLanguageProfileDebug(studentId) {
   const approvedSpeakingCount = countApprovedSpeakingAssessments(speakingSubmissions)
   const speakingConf = speakingConfidenceFromAssessments(approvedSpeakingCount)
 
-  const grammarDraft = buildSkillProfile(grammarTopics)
-  const vocabularyDraft = buildSkillProfile(vocabTopics)
-  const levelCoverage = computeLevelCoverage(grammarDraft.topics, vocabularyDraft.topics)
+  const grammarDraftTopics = topicStatsFromMap(grammarTopics)
+  const vocabularyDraftTopics = applyVocabDeckMastery(
+    topicStatsFromMap(vocabTopics),
+    deckProgressBySlug,
+  )
+  const levelCoverage = computeLevelCoverage(grammarDraftTopics, vocabularyDraftTopics)
 
-  const { debug: grammarDebug, profile: grammarProfile } = buildSkillDebug(grammarTopics, levelCoverage)
-  const { debug: vocabularyDebug, profile: vocabularyProfile } = buildSkillDebug(vocabTopics, levelCoverage)
-  vocabularyProfile.topics = applyVocabDeckMastery(vocabularyProfile.topics ?? [], deckProgressBySlug)
+  const { debug: grammarDebug, profile: grammarProfile } = computeSkillScoreDebug(
+    grammarDraftTopics,
+    levelCoverage,
+  )
+  grammarProfile.topics = grammarDraftTopics
 
-  const speakingTopicsStats = [...speakingTopics.values()].map((acc) => computeTopicStats(acc)).filter(Boolean)
-  const { profile: speakingBaseProfile, debug: speakingBaseDebug } = buildSkillDebug(
-    speakingTopics,
+  const { debug: vocabularyDebug, profile: vocabularyProfile } = computeSkillScoreDebug(
+    vocabularyDraftTopics,
+    levelCoverage,
+  )
+  vocabularyProfile.topics = vocabularyDraftTopics
+
+  const speakingTopicsStats = topicStatsFromMap(speakingTopics)
+  const { profile: speakingBaseProfile, debug: speakingBaseDebug } = computeSkillScoreDebug(
+    speakingTopicsStats,
     levelCoverage,
   )
   const speakingScore = speakingScoreFromDimensions(
     speakingDimensions,
     speakingTopicsStats,
-    speakingSubmissions,
+    levelCoverage,
   )
   const eligibleSpeaking = countEligibleTopics(speakingTopicsStats)
   const speakingMastered = eligibleSpeaking.filter((t) => t.mastered).length
@@ -1264,4 +1328,9 @@ export const _internal = {
   coveragePenaltyDebug,
   buildIeltsSkillProfile,
   ieltsBandToLearnixScore,
+  applyVocabDeckMastery,
+  speakingAttemptFromGradedSubmission,
+  speakingScoreFromDimensions,
+  topicStatsFromMap,
+  buildSkillProfileFromStats,
 }

@@ -63,6 +63,7 @@ export const createGroupSchema = {
       name: z.string().min(1).max(120),
       description: z.string().max(500).optional(),
       teacherId: z.string().optional(),
+      subjectId: z.string().min(1).optional(),
       studentIds: z.array(z.string()).optional(),
       monthlyFee: z.number().nonnegative().optional(),
       lessonWeekdays: lessonWeekdaysField,
@@ -78,6 +79,7 @@ export const updateGroupSchema = {
       name: z.string().min(1).max(120).optional(),
       description: z.string().max(500).optional(),
       teacherId: z.string().optional(),
+      subjectId: z.string().min(1).optional().nullable(),
       monthlyFee: z.number().nonnegative().optional(),
       lessonWeekdays: lessonWeekdaysField.optional(),
       lessonStartTime: timeHHmm.optional(),
@@ -167,19 +169,32 @@ export const pushTokenUnregisterSchema = {
 
 // ---------- Homework ----------
 export const createHomeworkSchema = {
-  body: z.object({
-    title: z.string().min(1).max(200),
-    description: z.string().max(2000).optional().default(""),
-    subject: z.enum(["reading", "listening", "writing", "speaking", "grammar", "vocabulary"]),
-    groupId: z.string().min(1),
-    dueAt: z.coerce.date(),
-    estimatedMinutes: z.number().int().nonnegative().optional().default(0),
-    createdBy: z.string().max(120).optional(),
-    exerciseSlug: z.string().max(200).optional(),
-    timeLimitMinutes: z.number().int().positive().optional(),
-    masteryMode: z.boolean().optional(),
-    requiredAccuracy: z.number().min(0).max(1).optional(),
-  }),
+  body: z
+    .object({
+      title: z.string().min(1).max(200),
+      description: z.string().max(2000).optional().default(""),
+      subject: z
+        .enum(["reading", "listening", "writing", "speaking", "grammar", "vocabulary"])
+        .optional(),
+      curriculumSubjectId: z.string().min(1).optional(),
+      groupId: z.string().min(1),
+      dueAt: z.coerce.date(),
+      estimatedMinutes: z.number().int().nonnegative().optional().default(0),
+      createdBy: z.string().max(120).optional(),
+      exerciseSlug: z.string().max(200).optional(),
+      timeLimitMinutes: z.number().int().positive().optional(),
+      masteryMode: z.boolean().optional(),
+      requiredAccuracy: z.number().min(0).max(1).optional(),
+    })
+    .superRefine((data, ctx) => {
+      if (!data.subject && !data.curriculumSubjectId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "subject or curriculumSubjectId is required",
+          path: ["subject"],
+        })
+      }
+    }),
 }
 
 const speakingRecordingGradeSchema = z.object({
@@ -979,6 +994,14 @@ export const createInviteSchema = {
   body: z.object({
     studentId: z.string().min(1),
     ttlHours: z.number().int().positive().max(24 * 30).optional(),
+  }),
+}
+
+export const parentMessageSchema = {
+  body: z.object({
+    studentId: z.string().min(1),
+    title: z.string().min(1).max(120),
+    message: z.string().min(1).max(2000),
   }),
 }
 

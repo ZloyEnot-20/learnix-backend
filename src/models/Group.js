@@ -12,6 +12,8 @@ const groupSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     description: { type: String, trim: true },
     teacherId: { type: String, ref: "User" },
+    /** Curriculum subject from org catalog (LX-7). */
+    subjectId: { type: String, ref: "Subject" },
     monthlyFee: { type: Number, min: 0 },
     /** JS weekday indices: 0 = Sun … 6 = Sat */
     lessonWeekdays: { type: [Number], default: undefined },

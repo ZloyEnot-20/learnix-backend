@@ -5,6 +5,7 @@ import { USER_TYPES } from "../constants/userTypes.js"
 import { tenantFilter } from "./tenantScope.service.js"
 import { hasStaffPermission } from "./permissions.service.js"
 import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
+import { loadSubjectsByIds, subjectSummary } from "./subject.service.js"
 
 /** System-managed group for entry test candidates — not assignable manually. */
 export const ENTRY_TEST_GROUP_NAME = "ENTRY TEST"
@@ -169,8 +170,10 @@ async function loadTeacherNamesById(teacherIds) {
 }
 
 /** API shape: group fields + studentIds resolved from User.groupId. */
-export function serializeGroup(group, studentIds = [], teacherName = null) {
-  return { ...groupToObject(group), studentIds, teacherName }
+export function serializeGroup(group, studentIds = [], teacherName = null, subject = null) {
+  const base = { ...groupToObject(group), studentIds, teacherName }
+  if (subject) base.subject = subjectSummary(subject)
+  return base
 }
 
 export async function serializeGroupDoc(group) {
@@ -181,18 +184,25 @@ export async function serializeGroupDoc(group) {
     const teacher = await User.findById(group.teacherId).select("name")
     teacherName = teacher?.name ?? null
   }
-  return serializeGroup(group, studentIds, teacherName)
+  let subject = null
+  if (group.subjectId) {
+    const map = await loadSubjectsByIds([group.subjectId])
+    subject = map.get(String(group.subjectId)) ?? null
+  }
+  return serializeGroup(group, studentIds, teacherName, subject)
 }
 
 export async function serializeGroups(groups) {
   if (groups.length === 0) return []
   const memberMap = await loadMemberIdsByGroupIds(groups.map((g) => g._id))
   const teacherNameMap = await loadTeacherNamesById(groups.map((g) => g.teacherId))
+  const subjectMap = await loadSubjectsByIds(groups.map((g) => g.subjectId))
   return groups.map((g) =>
     serializeGroup(
       g,
       memberMap.get(g._id) ?? [],
       g.teacherId ? teacherNameMap.get(String(g.teacherId)) ?? null : null,
+      g.subjectId ? subjectMap.get(String(g.subjectId)) ?? null : null,
     ),
   )
 }

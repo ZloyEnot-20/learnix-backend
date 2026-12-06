@@ -13,6 +13,7 @@ const router = Router()
 router.use(...protect)
 
 router.get("/dashboard", isStaff, ctrl.dashboard)
+router.get("/online", isStaff, ctrl.onlineUsers)
 router.get("/teachers", isStaff, ctrl.teachers)
 router.get("/homework-review", isStaff, ctrl.homeworkReviewQueue)
 

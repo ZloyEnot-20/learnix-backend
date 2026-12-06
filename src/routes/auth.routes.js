@@ -3,7 +3,9 @@ import * as auth from "../controllers/auth.controller.js"
 import { authenticate } from "../middleware/auth.js"
 import { validate } from "../middleware/validate.js"
 import { authLimiter } from "../middleware/rateLimit.js"
+import { z } from "zod"
 import { registerSchema, loginSchema, refreshSchema } from "../validators/schemas.js"
+import { LOCALES } from "../constants/locales.js"
 
 const router = Router()
 
@@ -23,6 +25,16 @@ router.post("/register", authLimiter, validate(registerSchema), auth.register)
 router.get("/refresh", postOnly("/auth/refresh"))
 router.post("/refresh", authLimiter, validate(refreshSchema), auth.refresh)
 router.get("/me", authenticate, auth.me)
+router.patch(
+  "/me",
+  authenticate,
+  validate({
+    body: z.object({
+      locale: z.enum(LOCALES).optional(),
+    }),
+  }),
+  auth.updateMe,
+)
 router.post("/guest", authLimiter, auth.guest)
 
 export default router

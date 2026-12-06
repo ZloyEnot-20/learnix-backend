@@ -193,3 +193,97 @@ describe("language-profile coverage penalties", () => {
     assert.ok(penalized < 500)
   })
 })
+
+describe("vocabulary deck mastery before scoring", () => {
+  const { applyVocabDeckMastery, computeSkillScore, computeLevelCoverage, buildSkillProfileFromStats } =
+    _internal
+
+  it("recomputes score from deck mastery not quiz mastery flags", () => {
+    const topics = Array.from({ length: 8 }, (_, i) => ({
+      slug: `deck-${i}`,
+      title: `Deck ${i}`,
+      weightedAccuracy: 92,
+      confidence: 0.9,
+      learnixLevel: 1,
+      mastered: true,
+      attemptedQuestions: 40,
+    }))
+    const coverageQuiz = computeLevelCoverage([], topics)
+    const quizBased = computeSkillScore(topics, coverageQuiz)
+
+    const deckMap = new Map(topics.map((t) => [t.slug, { wordsMastered: 1, totalWords: 20 }]))
+    const afterMastery = applyVocabDeckMastery(topics, deckMap)
+    const coverageDeck = computeLevelCoverage([], afterMastery)
+    const profile = buildSkillProfileFromStats(afterMastery, coverageDeck)
+
+    assert.equal(afterMastery.filter((t) => t.mastered).length, 0)
+    assert.ok(profile.score < quizBased.score)
+    assert.equal(
+      profile.topics.filter((t) => t.mastered).length,
+      0,
+      "displayed mastered must match score inputs",
+    )
+  })
+
+  it("marks deck mastered at 80% words mastered", () => {
+    const topics = [
+      {
+        slug: "a1-food",
+        weightedAccuracy: 80,
+        confidence: 0.8,
+        learnixLevel: 1,
+        mastered: false,
+        attemptedQuestions: 20,
+      },
+    ]
+    const after = applyVocabDeckMastery(
+      topics,
+      new Map([["a1-food", { wordsMastered: 16, totalWords: 20 }]]),
+    )
+    assert.equal(after[0].mastered, true)
+  })
+})
+
+describe("speaking graded attempts", () => {
+  const { speakingAttemptFromGradedSubmission } = _internal
+
+  it("ignores submissions that only have answeredCount", () => {
+    const result = speakingAttemptFromGradedSubmission({
+      status: "submitted",
+      attempt: { answeredCount: 5, totalQuestions: 5, correctCount: 0, mistakes: [] },
+    })
+    assert.equal(result, null)
+  })
+
+  it("builds attempt from rubric scores", () => {
+    const result = speakingAttemptFromGradedSubmission({
+      status: "graded",
+      attempt: {
+        totalQuestions: 4,
+        mistakes: [
+          {
+            grammarScore: 8,
+            vocabularyScore: 7,
+            fluencyScore: 6,
+            pronunciationScore: 7,
+          },
+        ],
+      },
+    })
+    assert.ok(result)
+    assert.equal(result.total, 4)
+    assert.ok(Math.abs(result.correct - 2.8) < 0.01) // avg 7/10 * 4
+  })
+
+  it("builds attempt from legacy band score", () => {
+    const result = speakingAttemptFromGradedSubmission({
+      status: "graded",
+      score: 6,
+      attempt: { totalQuestions: 2, mistakes: [] },
+    })
+    assert.ok(result)
+    assert.equal(result.total, 2)
+    // (6/9)*10 = 6.666... → correct = 6.666/10 * 2
+    assert.ok(Math.abs(result.correct - (6 / 9) * 2) < 0.01)
+  })
+})

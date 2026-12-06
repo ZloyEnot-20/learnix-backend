@@ -292,9 +292,12 @@ export const createHomework = asyncHandler(async (req, res) => {
   const masteryMode = resolveMasteryModeForCreate(req.body)
   const requiredAccuracy =
     typeof req.body.requiredAccuracy === "number" ? req.body.requiredAccuracy : 0.9
+  const curriculumSubjectId =
+    req.body.curriculumSubjectId || group.subjectId || undefined
   const hw = await Homework.create(
     withOrgId(req, {
       ...req.body,
+      curriculumSubjectId,
       // Mastery retries only for grammar/vocabulary — never IELTS, speaking, podcast.
       masteryMode: masteryMode && isMasteryEligibleSubject(req.body.subject),
       requiredAccuracy,

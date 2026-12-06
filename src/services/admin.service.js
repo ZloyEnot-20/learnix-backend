@@ -49,7 +49,7 @@ export async function getDashboardStats(orgFilter) {
     totalStudents,
     totalTeachers,
     activeToday,
-    onlineByLogin,
+    loginOnlineIds,
     activeStudentIds,
     pendingHomeworkReview,
     homeworkCompletedToday,
@@ -62,7 +62,7 @@ export async function getDashboardStats(orgFilter) {
       deletedAt: null,
       lastLoginAt: { $gte: today },
     }),
-    User.countDocuments({
+    User.distinct("_id", {
       ...orgFilter,
       deletedAt: null,
       lastLoginAt: { $gte: onlineSince },
@@ -84,18 +84,15 @@ export async function getDashboardStats(orgFilter) {
     }),
   ])
 
-  const onlineStudentIds = new Set(activeStudentIds)
-  const onlineStaff = await User.countDocuments({
-    ...orgFilter,
-    type: { $in: [USER_TYPES.TEACHER, USER_TYPES.ADMIN, USER_TYPES.SUPER_ADMIN] },
-    lastLoginAt: { $gte: onlineSince },
-  })
-  const onlineFromActivity = await User.countDocuments({
-    ...orgFilter,
-    _id: { $in: [...onlineStudentIds] },
-    deletedAt: null,
-  })
-  const usersOnlineNow = Math.max(onlineByLogin, onlineFromActivity + onlineStaff)
+  const onlineIds = [...new Set([...loginOnlineIds, ...activeStudentIds])]
+  const usersOnlineNow =
+    onlineIds.length === 0
+      ? 0
+      : await User.countDocuments({
+          ...orgFilter,
+          _id: { $in: onlineIds },
+          deletedAt: null,
+        })
 
   return {
     totalStudents,
@@ -106,6 +103,94 @@ export async function getDashboardStats(orgFilter) {
     homeworkCompletedToday,
     newRegistrationsToday,
   }
+}
+
+/**
+ * Users considered online: recent login OR recent student activity (15 min).
+ * Matches the dashboard "Online now" metric as a proper union of both signals.
+ */
+export async function listOnlineUsers(orgFilter) {
+  const onlineSince = new Date(Date.now() - ONLINE_THRESHOLD_MS)
+
+  const [byLogin, activeStudentIds] = await Promise.all([
+    User.find({
+      ...orgFilter,
+      deletedAt: null,
+      lastLoginAt: { $gte: onlineSince },
+    })
+      .select("_id name login type lastLoginAt groupId avatarUrl")
+      .lean(),
+    StudentActivity.distinct("studentId", {
+      ...orgFilter,
+      at: { $gte: onlineSince },
+    }),
+  ])
+
+  const byLoginIds = new Set(byLogin.map((u) => u._id))
+  const missingIds = activeStudentIds.filter((id) => !byLoginIds.has(id))
+
+  const byActivity =
+    missingIds.length > 0
+      ? await User.find({
+          ...orgFilter,
+          _id: { $in: missingIds },
+          deletedAt: null,
+        })
+          .select("_id name login type lastLoginAt groupId avatarUrl")
+          .lean()
+      : []
+
+  const users = [...byLogin, ...byActivity]
+  if (users.length === 0) return []
+
+  const allIds = users.map((u) => u._id)
+  const groupIds = [...new Set(users.map((u) => u.groupId).filter(Boolean))]
+
+  const [groups, lastActivities] = await Promise.all([
+    groupIds.length
+      ? Group.find({ _id: { $in: groupIds } })
+          .select("_id name")
+          .lean()
+      : Promise.resolve([]),
+    StudentActivity.aggregate([
+      { $match: { ...orgFilter, studentId: { $in: allIds }, at: { $gte: onlineSince } } },
+      { $group: { _id: "$studentId", lastAt: { $max: "$at" } } },
+    ]),
+  ])
+
+  const groupNameById = new Map(groups.map((g) => [g._id, g.name]))
+  const activityAtById = new Map(lastActivities.map((r) => [r._id, r.lastAt]))
+
+  return users
+    .map((u) => {
+      const lastLoginAt = u.lastLoginAt ? new Date(u.lastLoginAt) : null
+      const lastActivityAt = activityAtById.get(u._id)
+        ? new Date(activityAtById.get(u._id))
+        : null
+      const lastSeenAt =
+        lastLoginAt && lastActivityAt
+          ? lastLoginAt > lastActivityAt
+            ? lastLoginAt
+            : lastActivityAt
+          : (lastLoginAt ?? lastActivityAt)
+
+      return {
+        id: u._id,
+        name: u.name,
+        login: u.login ?? null,
+        type: u.type,
+        avatarUrl: u.avatarUrl ?? null,
+        groupId: u.groupId ?? null,
+        groupName: u.groupId ? (groupNameById.get(u.groupId) ?? null) : null,
+        lastLoginAt: lastLoginAt ? lastLoginAt.toISOString() : null,
+        lastSeenAt: lastSeenAt ? lastSeenAt.toISOString() : null,
+      }
+    })
+    .sort((a, b) => {
+      const aTs = a.lastSeenAt ? Date.parse(a.lastSeenAt) : 0
+      const bTs = b.lastSeenAt ? Date.parse(b.lastSeenAt) : 0
+      return bTs - aTs
+    })
 }
 
 export async function listTeachersOverview(orgFilter) {

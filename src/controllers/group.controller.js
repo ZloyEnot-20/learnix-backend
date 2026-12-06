@@ -21,6 +21,7 @@ import {
 } from "../services/tenantScope.service.js"
 import { USER_TYPES } from "../constants/userTypes.js"
 import { pruneOrphanedScheduledLessons } from "../services/lesson-schedule.service.js"
+import { getEnglishSubjectId, ensureOrgDefaultSubjects } from "../services/subject.service.js"
 
 export const listGroups = asyncHandler(async (req, res) => {
   const groups = await Group.find(groupListFilter(req)).sort({ createdAt: -1 })
@@ -53,10 +54,14 @@ export const createGroup = asyncHandler(async (req, res) => {
   }
   const teacherId = await resolveGroupTeacherId(req, req.body.teacherId)
   const { studentIds, teacherId: _teacherId, ...body } = normalizeGroupLessonFields(req.body)
+  if (req.user.orgId) await ensureOrgDefaultSubjects(req.user.orgId)
+  const subjectId =
+    body.subjectId || (req.user.orgId ? await getEnglishSubjectId(req.user.orgId) : undefined)
   const group = await Group.create(
     withOrgId(req, {
       ...body,
       teacherId,
+      subjectId,
     }),
   )
 

@@ -37,6 +37,19 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
   if (!user) throw ApiError.unauthorized("Account no longer exists")
   if (user.deletedAt) throw ApiError.forbidden("This account has been deactivated")
 
+  let rbacPermissions = []
+  let role = null
+  let teaches = user.teaches === true || user.type === "teacher"
+  try {
+    const { resolveUserAccess } = await import("../services/rbac.service.js")
+    const access = await resolveUserAccess(user)
+    rbacPermissions = access.permissions
+    role = access.role
+    teaches = access.teaches
+  } catch {
+    // RBAC optional during boot if roles collection missing
+  }
+
   req.user = {
     id: user._id,
     type: user.type,
@@ -44,7 +57,12 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     name: user.name,
     email: user.email,
     login: user.login ?? user.email,
+    locale: user.locale || "uz",
+    roleId: user.roleId ?? null,
+    role,
+    teaches,
     permissions: Array.isArray(user.permissions) ? user.permissions : [],
+    rbacPermissions,
   }
   next()
 })

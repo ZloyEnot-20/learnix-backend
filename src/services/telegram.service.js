@@ -281,6 +281,12 @@ export function parentNotificationText(childName, note) {
         .filter((line) => line !== null)
         .join("\n")
     }
+    case "system":
+      if (d.toParents) {
+        const body = note.message?.trim() ? esc(note.message.trim()) : null
+        return card(`📩 <b>${esc(note.title || "Xabar")}</b>`, ["", child, body])
+      }
+      return card("🔔 <b>Xabar</b>", ["", child, subjLine, taskLine])
     default:
       return card("🔔 <b>Xabar</b>", ["", child, subjLine, taskLine])
   }
@@ -331,6 +337,8 @@ async function composeMessage(childName, note) {
 export function shouldDeliverTelegram(note) {
   if (!note) return false
   const d = note.data ?? {}
+  // Explicit staff → parent Telegram messages.
+  if (d.toParents) return true
   if (d.sentBy) return false
   if (d.broadcast) return false
   return true

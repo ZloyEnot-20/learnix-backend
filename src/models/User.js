@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { uid } from "../utils/ids.js"
 
 import { USER_TYPE_VALUES, USER_TYPES, STAFF_TYPES } from "../constants/userTypes.js"
+import { DEFAULT_LOCALE, LOCALES } from "../constants/locales.js"
 import { normalizePermissions } from "../services/permissions.service.js"
 
 
@@ -44,6 +45,19 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true, select: false },
 
     isPremium: { type: Boolean, default: false },
+
+    /** UI language: uz (default) | ru | en (LX-6). */
+    locale: {
+      type: String,
+      enum: LOCALES,
+      default: DEFAULT_LOCALE,
+    },
+
+    /** Org role document id (LX-9). */
+    roleId: { type: String, ref: "Role", default: null },
+
+    /** When true, staff also gets teacher workspace for own groups. */
+    teaches: { type: Boolean, default: false },
 
     avatarUrl: { type: String, trim: true },
 
@@ -151,6 +165,12 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
 
     isPremium: this.isPremium,
 
+    locale: this.locale || DEFAULT_LOCALE,
+
+    roleId: this.roleId ?? null,
+
+    teaches: this.teaches === true || this.type === USER_TYPES.TEACHER,
+
     avatarUrl: this.avatarUrl ?? null,
 
     phone: this.phone,
@@ -169,6 +189,12 @@ userSchema.methods.toSafeJSON = function toSafeJSON() {
 
     targetExamDate: this.targetExamDate ?? null,
 
+    /** Legacy teacher view_all flags — kept for older clients. */
+    legacyPermissions: STAFF_TYPES.includes(this.type)
+      ? normalizePermissions(this.permissions)
+      : [],
+
+    /** @deprecated Prefer RBAC `permissions` from /auth/me enrichment. */
     permissions: STAFF_TYPES.includes(this.type)
       ? normalizePermissions(this.permissions)
       : [],

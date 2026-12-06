@@ -9,6 +9,7 @@ const TELEGRAM_ONLY_NOTIFICATION_TYPES = new Set(["attendance"])
 function pushToMobile(note) {
   if (!note) return
   if (TELEGRAM_ONLY_NOTIFICATION_TYPES.has(note.type)) return
+  if (note.data?.toParents) return
   deliverPushNotification(note).catch((err) =>
     console.error("[notify] fcm push error:", err.message),
   )
