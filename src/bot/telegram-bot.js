@@ -1,8 +1,8 @@
 /**
  * Learnix Telegram bot — ota-onalar uchun (parent notifications).
  *
- * G'oya: bot ota-onalarga farzandining BARCHA o'quv faoliyati haqida o'zbek
- * tilida xabar beradi (yangi vazifalar, yakunlangan ishlar, baholar, eslatmalar).
+ * G'oya: bot ota-onalarga farzandining BARCHA o'quv faoliyati haqida
+ * xabar beradi (yangi vazifalar, yakunlangan ishlar, baholar, eslatmalar).
  *
  * Oqim:
  *   1. /start — bot markaz bergan bir martalik "taklif kodini" so'raydi.
@@ -30,17 +30,8 @@ import {
   sendMessageWithMenu,
   esc,
   fmtDate,
-  card,
-  SUBJECT_EMOJI,
-  STATUS_UZ,
-  reconcilePending,
-  BTN_STUDENT,
-  BTN_PARENT,
-  BTN_ORG,
-  BTN_CONTACT,
-  BTN_HELP,
-  MENU_BUTTONS,
   invalidateKeyboardCache,
+  reconcilePending,
 } from "../services/telegram.service.js"
 import { redeemOwnerClaim } from "../services/ownerClaim.service.js"
 import {
@@ -50,6 +41,16 @@ import {
 import { logDbConnectionFailure } from "../config/dbConnectHint.js"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import path from "node:path"
+import {
+  DEFAULT_LANG,
+  botCommands,
+  btn,
+  copy,
+  matchBtn,
+  resolveLang,
+  resolveMenuCommand,
+  statusLine,
+} from "./telegram-copy.js"
 
 const TOKEN = env.telegram.botToken
 
@@ -73,19 +74,11 @@ const attempts = new Map() // chatId -> { count, windowStart }
 
 // Buyruq javoblari uchun: yuborish xatosi botni yiqitmasligi kerak.
 // Har bir javobda doimiy pastki menyu biriktiriladi.
-function send(chatId, text, extra = {}) {
-  return sendMessageWithMenu(chatId, text, extra).catch((err) =>
+function send(chatId, text, extra = {}, lang = DEFAULT_LANG) {
+  return sendMessageWithMenu(chatId, text, extra, lang).catch((err) =>
     console.error("[bot] sendMessage error:", err.message),
   )
 }
-
-const HELP =
-  "<b>Buyruqlar</b>\n" +
-  "/vazifalar — joriy vazifalar\n" +
-  "/natijalar — oxirgi natijalar\n" +
-  "/farzandlarim — farzandlar ro'yxati\n" +
-  "/uzish — kuzatuvni to'xtatish\n" +
-  "/yordam — yordam"
 
 // ─── Cheklov (rate limiting) ──────────────────────────────────────────────────
 function tooManyAttempts(chatId) {
@@ -122,29 +115,26 @@ async function getChildren(chatId) {
  * O'quvchi 6 xonali tasdiqlash kodini kiritganda — uning login/parolini yuboradi.
  * Kod bir martalik: ishlatilgach belgilanadi va vaqtinchalik parol o'chiriladi.
  */
-async function redeemStudentClaim(chatId, rawCode) {
+async function redeemStudentClaim(chatId, rawCode, lang = DEFAULT_LANG) {
   const code = String(rawCode ?? "").replace(/\D/g, "")
   if (!CLAIM_CODE_RE.test(code)) {
-    await send(
-      chatId,
-      "❌ Bu 6 xonali kodga o'xshamaydi. Markaz bergan kodni yuboring (masalan: <code>048213</code>).",
-    )
+    await send(chatId, copy.claimBadFormat(lang), {}, lang)
     return
   }
 
   const claim = await StudentClaim.findOne({ code, usedAt: null }).select("+password")
   if (!claim) {
-    await send(chatId, "❌ Bunday kod topilmadi yoki allaqachon ishlatilgan. Markazga murojaat qiling.")
+    await send(chatId, copy.claimNotFound(lang), {}, lang)
     return
   }
   if (new Date(claim.expiresAt).getTime() < Date.now()) {
-    await send(chatId, "⌛ Bu kodning muddati tugagan. Markazdan yangi kod so'rang.")
+    await send(chatId, copy.claimExpired(lang), {}, lang)
     return
   }
 
   const student = await User.findOne({ _id: claim.studentId, type: "student" }).lean()
   if (!student) {
-    await send(chatId, "❌ Bu kodga bog'langan o'quvchi topilmadi. Markazga murojaat qiling.")
+    await send(chatId, copy.claimStudentMissing(lang), {}, lang)
     return
   }
 
@@ -160,18 +150,17 @@ async function redeemStudentClaim(chatId, rawCode) {
 
   await send(
     chatId,
-    card("🔑 <b>Kirish ma'lumotlaringiz</b>", [
-      "",
-      `👤 ${esc(student.name)}`,
-      `Login: <code>${esc(student.login)}</code>`,
-      `Parol: <code>${esc(password)}</code>`,
-      "",
-      "Saytga shu login va parol bilan kiring. Parolni hech kimga bermang.",
-    ]),
+    copy.claimCredentials(lang, {
+      nameHtml: esc(student.name),
+      loginHtml: esc(student.login),
+      passwordHtml: esc(password),
+    }),
+    {},
+    lang,
   )
 }
 
-async function buildTasksMessage(studentId, childName) {
+async function buildTasksMessage(studentId, childName, lang = DEFAULT_LANG) {
   const subs = await Submission.find({ studentId }).lean()
   const hwById = new Map(
     (await Homework.find({ _id: { $in: subs.map((s) => s.homeworkId) } }).lean()).map((h) => [
@@ -185,21 +174,21 @@ async function buildTasksMessage(studentId, childName) {
     .filter((x) => x.hw)
     .sort((a, b) => new Date(a.hw.dueAt) - new Date(b.hw.dueAt))
 
-  const header = `📋 <b>Vazifalar</b> · ${esc(childName)}`
+  const header = copy.tasksHeader(lang, esc(childName))
   if (active.length === 0) {
-    return card(header, ["", "Faol vazifa yo'q ✅"])
+    return `${header}\n\n${copy.tasksEmpty(lang)}`
   }
-  const items = active.map(({ sub, hw }) => {
-    const emoji = SUBJECT_EMOJI[hw.subject] ?? "📚"
-    return card(`${emoji} <b>${esc(hw.title)}</b>`, [
-      `${STATUS_UZ[sub.status]}`,
-      `🗓 ${fmtDate(hw.dueAt)} gacha`,
-    ])
-  })
+  const items = active.map(({ sub, hw }) =>
+    [
+      `<b>${esc(hw.title)}</b>`,
+      statusLine(sub.status, lang),
+      copy.taskDue(lang, fmtDate(hw.dueAt)),
+    ].join("\n"),
+  )
   return `${header}\n\n${items.join("\n\n")}`
 }
 
-async function buildResultsMessage(studentId, childName) {
+async function buildResultsMessage(studentId, childName, lang = DEFAULT_LANG) {
   const subs = await Submission.find({
     studentId,
     status: { $in: ["submitted", "graded"] },
@@ -207,9 +196,9 @@ async function buildResultsMessage(studentId, childName) {
     .sort({ submittedAt: -1 })
     .limit(10)
     .lean()
-  const header = `📊 <b>Natijalar</b> · ${esc(childName)}`
+  const header = copy.resultsHeader(lang, esc(childName))
   if (subs.length === 0) {
-    return card(header, ["", "Hali natija yo'q"])
+    return `${header}\n\n${copy.resultsEmpty(lang)}`
   }
   const hwById = new Map(
     (await Homework.find({ _id: { $in: subs.map((s) => s.homeworkId) } }).lean()).map((h) => [
@@ -219,21 +208,22 @@ async function buildResultsMessage(studentId, childName) {
   )
   const items = subs.map((s) => {
     const hw = hwById.get(s.homeworkId)
-    const title = hw ? esc(hw.title) : "Vazifa"
-    const score = typeof s.score === "number" ? `Ball: <b>${s.score.toFixed(1)}</b>` : null
+    const title = hw ? esc(hw.title) : copy.fallbackTaskTitle(lang)
+    const score =
+      typeof s.score === "number" ? copy.scoreLine(lang, s.score.toFixed(1)) : null
     const acc =
       s.attempt && s.attempt.totalQuestions
-        ? `To'g'ri javoblar: ${s.attempt.correctCount}/${s.attempt.totalQuestions}`
+        ? copy.correctLine(lang, s.attempt.correctCount, s.attempt.totalQuestions)
         : null
-    return card(`<b>${title}</b>`, [STATUS_UZ[s.status], score, acc])
+    return [`<b>${title}</b>`, statusLine(s.status, lang), score, acc].filter(Boolean).join("\n")
   })
   return `${header}\n\n${items.join("\n\n")}`
 }
 
-async function buildSummary(child) {
+async function buildSummary(child, lang = DEFAULT_LANG) {
   const [tasks, results] = await Promise.all([
-    buildTasksMessage(child.student._id, child.student.name),
-    buildResultsMessage(child.student._id, child.student.name),
+    buildTasksMessage(child.student._id, child.student.name, lang),
+    buildResultsMessage(child.student._id, child.student.name, lang),
   ])
   return `${tasks}\n\n${results}`
 }
@@ -241,26 +231,28 @@ async function buildSummary(child) {
 // ─── Xabarlarni qayta ishlash ────────────────────────────────────────────────
 async function handleMessage(msg) {
   const chatId = String(msg.chat.id)
+  const lang = resolveLang(msg.from?.language_code)
 
   // Ota-ona telefon raqamini ulashganda — barcha ulanishlarga saqlaymiz.
   if (msg.contact) {
     // Faqat foydalanuvchining o'z kontakti qabul qilinadi (boshqa odamniki emas).
     if (msg.contact.user_id && String(msg.contact.user_id) !== String(msg.from?.id)) {
-      return void send(chatId, "❗️ Iltimos, faqat <b>o'z</b> telefon raqamingizni ulashing.")
+      return void send(chatId, copy.contactNotOwn(lang), {}, lang)
     }
     const phone = msg.contact.phone_number
     const res = await ParentLink.updateMany({ chatId }, { phone })
     if (!res.matchedCount) {
-      return void send(chatId, "Avval taklif kodini yuborib, farzandingizni ulang.")
+      return void send(chatId, copy.contactNeedLink(lang), {}, lang)
     }
-    return void send(chatId, "✅ Rahmat! Telefon raqamingiz saqlandi.")
+    return void send(chatId, copy.contactSaved(lang), {}, lang)
   }
 
   let text = (msg.text ?? "").trim()
   if (!text) return
 
   // Pastdagi navigatsiya tugmalari — tegishli buyruqqa aylantiramiz.
-  if (MENU_BUTTONS[text]) text = MENU_BUTTONS[text]
+  const menuCmd = resolveMenuCommand(text)
+  if (menuCmd) text = menuCmd
 
   const username = msg.from?.username ? `@${msg.from.username}` : undefined
   const parentName =
@@ -275,46 +267,25 @@ async function handleMessage(msg) {
       const children = await getChildren(chatId)
       if (children.length > 0) {
         const names = children.map((c) => `• ${esc(c.student.name)}`).join("\n")
-        await send(
-          chatId,
-          card("👋 <b>Xush kelibsiz!</b>", [
-            "",
-            "Kuzatilayotgan farzandlar:",
-            names,
-            "",
-            "Pastdagi menyudan foydalaning 👇",
-            "Yana farzand qo'shish uchun yangi taklif kodini yuboring.",
-          ]),
-        )
+        await send(chatId, copy.welcomeLinked(lang, names), {}, lang)
       } else {
-        await send(
-          chatId,
-          card("👋 <b>Learnix botiga xush kelibsiz!</b>\n", [
-            "Siz kimsiz? Quyidan tanlang 👇\n",
-            `${BTN_STUDENT} — kirish login va parolingizni olasiz.`,
-            `${BTN_PARENT} — farzandingiz faoliyatini kuzatasiz.`,
-            `${BTN_ORG} — tashkilot egasi sifatida login va parol olasiz.`,
-          ]),
-        )
+        await send(chatId, copy.welcomeNew(lang), {}, lang)
       }
       return
     }
 
-    if (cmd === "/yordam") return void send(chatId, HELP)
+    if (cmd === "/yordam") return void send(chatId, copy.help(lang), {}, lang)
 
     const children = await getChildren(chatId)
     if (children.length === 0) {
-      await send(
-        chatId,
-        "🔒 Avval farzandingizni ulang — markaz bergan <b>taklif kodini</b> yuboring.",
-      )
+      await send(chatId, copy.needLink(lang), {}, lang)
       return
     }
 
     if (cmd === "/vazifalar") {
       await Promise.all(
         children.map(async (c) =>
-          send(chatId, await buildTasksMessage(c.student._id, c.student.name)),
+          send(chatId, await buildTasksMessage(c.student._id, c.student.name, lang), {}, lang),
         ),
       )
       return
@@ -322,68 +293,45 @@ async function handleMessage(msg) {
     if (cmd === "/natijalar") {
       await Promise.all(
         children.map(async (c) =>
-          send(chatId, await buildResultsMessage(c.student._id, c.student.name)),
+          send(chatId, await buildResultsMessage(c.student._id, c.student.name, lang), {}, lang),
         ),
       )
       return
     }
     if (cmd === "/farzandlarim") {
       const names = children
-        .map((c) => `• <b>${esc(c.student.name)}</b>\n  ${fmtDate(c.link.createdAt)} dan beri`)
+        .map((c) => copy.childLinkedSince(lang, esc(c.student.name), fmtDate(c.link.createdAt)))
         .join("\n\n")
-      return void send(chatId, card("👨‍👩‍👧 <b>Farzandlar</b>", ["", names]))
+      return void send(chatId, copy.childrenList(lang, names), {}, lang)
     }
     if (cmd === "/uzish") {
       await ParentLink.deleteMany({ chatId })
       invalidateKeyboardCache(chatId)
-      return void send(
-        chatId,
-        card("🔌 <b>Kuzatuv to'xtatildi</b>", ["", "Qayta ulanish uchun taklif kodini yuboring."]),
-      )
+      return void send(chatId, copy.unlinked(lang), {}, lang)
     }
-    return void send(chatId, `❓ Noma'lum buyruq.\n\n${HELP}`)
+    return void send(chatId, copy.unknownCommand(lang), {}, lang)
   }
 
   // ─── Rolni tanlash (o'quvchi yoki ota-ona) ────────────────────────────────
-  if (text === BTN_STUDENT) {
+  if (matchBtn(text, "student")) {
     pendingRole.set(chatId, ROLE_STUDENT)
-    await send(
-      chatId,
-      card("👨‍🎓 <b>O'quvchi</b>", [
-        "",
-        "Markaz bergan <b>6 xonali kodni</b> yuboring (masalan: <code>048213</code>).",
-        "Kodni tasdiqlasangiz — login va parolingizni yuboraman.",
-      ]),
-    )
+    await send(chatId, copy.roleStudent(lang), {}, lang)
     return
   }
-  if (text === BTN_PARENT) {
+  if (matchBtn(text, "parent")) {
     pendingRole.set(chatId, ROLE_PARENT)
-    await send(
-      chatId,
-      card("👨‍👩‍👧 <b>Ota-ona</b>", [
-        "",
-        "Markaz bergan <b>8 xonali taklif kodini</b> yuboring (masalan: <code>QK7M2P9D</code>).",
-      ]),
-    )
+    await send(chatId, copy.roleParent(lang), {}, lang)
     return
   }
-  if (text === BTN_ORG) {
+  if (matchBtn(text, "org")) {
     pendingRole.set(chatId, ROLE_ORG)
-    await send(
-      chatId,
-      card("🏢 <b>Tashkilot</b>", [
-        "",
-        "Platforma bergan <b>6 xonali tasdiqlash kodini</b> yuboring (masalan: <code>048213</code>).",
-        "Kodni tasdiqlasangiz — tashkilot login va parolingizni yuboraman.",
-      ]),
-    )
+    await send(chatId, copy.roleOrg(lang), {}, lang)
     return
   }
 
   // ─── Kodni qabul qilish (rolga yoki format bo'yicha) ──────────────────────
   if (tooManyAttempts(chatId)) {
-    await send(chatId, "⛔ Juda ko'p urinish. Iltimos, bir daqiqadan so'ng qayta urinib ko'ring.")
+    await send(chatId, copy.tooManyAttempts(lang), {}, lang)
     return
   }
 
@@ -393,59 +341,48 @@ async function handleMessage(msg) {
     CLAIM_CODE_RE.test(digitsOnly) && digitsOnly === text.replace(/\s/g, "")
 
   if (role === ROLE_ORG) {
-    const result = await redeemOwnerClaim(chatId, text)
+    const result = await redeemOwnerClaim(chatId, text, lang)
     if (result.ok) {
       resetAttempts(chatId)
       pendingRole.delete(chatId)
     }
-    await send(chatId, result.message)
+    await send(chatId, result.message, {}, lang)
     return
   }
 
   if (!role && looksLikeClaim) {
-    await send(
-      chatId,
-      card("ℹ️ <b>Avval rolni tanlang</b>", [
-        "",
-        "6 xonali kodni yuborishdan oldin quyidagilardan birini tanlang:",
-        `${BTN_STUDENT} — o'quvchi sifatida`,
-        `${BTN_ORG} — tashkilot egasi sifatida`,
-      ]),
-    )
+    await send(chatId, copy.chooseRoleForClaim(lang), {}, lang)
     return
   }
 
   if (role === ROLE_STUDENT) {
-    await redeemStudentClaim(chatId, text)
+    await redeemStudentClaim(chatId, text, lang)
     return
   }
 
   const code = normaliseInviteCode(text)
   if (!INVITE_CODE_RE.test(code)) {
-    await send(
-      chatId,
-      "❌ Bu taklif kodiga o'xshamaydi. Kod 8 ta belgidan iborat (masalan: <code>QK7M2P9D</code>). Iltimos, qaytadan yuboring.",
-    )
+    await send(chatId, copy.inviteBadFormat(lang), {}, lang)
     return
   }
 
   const invite = await BotInvite.findOne({ code })
   if (!invite) {
-    await send(chatId, "❌ Bunday taklif kodi topilmadi. Tekshirib, qaytadan yuboring.")
+    await send(chatId, copy.inviteNotFound(lang), {}, lang)
     return
   }
   if (invite.usedAt) {
-    await send(chatId, "⚠️ Bu kod allaqachon ishlatilgan. Markazdan yangi kod so'rang.")
+    await send(chatId, copy.inviteUsed(lang), {}, lang)
     return
   }
   if (new Date(invite.expiresAt).getTime() < Date.now()) {
-    await send(chatId, "⌛ Bu kodning muddati tugagan. Markazdan yangi kod so'rang.")
+    await send(chatId, copy.inviteExpired(lang), {}, lang)
     return
   }
 
   const student = await User.findOne({ _id: invite.studentId, type: "student" })
   if (!student) {
-    await send(chatId, "❌ Bu kodga bog'langan o'quvchi topilmadi. Markazga murojaat qiling.")
+    await send(chatId, copy.inviteStudentMissing(lang), {}, lang)
     return
   }
 
@@ -454,7 +391,7 @@ async function handleMessage(msg) {
 
   const existing = await ParentLink.findOne({ chatId, studentId: student._id })
   if (existing) {
-    await send(chatId, `ℹ️ Siz allaqachon <b>${esc(student.name)}</b> ni kuzatyapsiz.`)
+    await send(chatId, copy.alreadyLinked(lang, esc(student.name)), {}, lang)
     return
   }
 
@@ -472,7 +409,7 @@ async function handleMessage(msg) {
     invalidateKeyboardCache(chatId)
   } catch (err) {
     console.error("[bot] ParentLink.create error:", err.message)
-    await send(chatId, "❌ Ulanishda xatolik yuz berdi. Iltimos, birozdan so'ng qayta urinib ko'ring yoki markazga murojaat qiling.")
+    await send(chatId, copy.linkError(lang), {}, lang)
     return
   }
   // Kodni bir martalik qilib belgilash.
@@ -483,14 +420,11 @@ async function handleMessage(msg) {
 
   await send(
     chatId,
-    card("✅ <b>Ulandi</b>", [
-      "",
-      `Endi siz <b>${esc(student.name)}</b> faoliyatini kuzatasiz.`,
-      "",
-      `Telefon raqamingizni ulashish uchun pastdagi «${BTN_CONTACT}» tugmasini bosing 👇`,
-    ]),
+    copy.linked(lang, esc(student.name), btn("contact", lang)),
+    {},
+    lang,
   )
-  await send(chatId, await buildSummary({ student }))
+  await send(chatId, await buildSummary({ student }, lang), {}, lang)
 }
 
 export async function handleTelegramUpdate(update) {
@@ -568,15 +502,18 @@ async function main() {
   console.log(`[bot] started as @${me.username}`)
 
   await tg("setMyCommands", {
-    commands: [
-      { command: "start", description: "Botni ishga tushirish" },
-      { command: "vazifalar", description: "Joriy vazifalar" },
-      { command: "natijalar", description: "Oxirgi natijalar" },
-      { command: "farzandlarim", description: "Farzandlar ro'yxati" },
-      { command: "yordam", description: "Yordam" },
-      { command: "uzish", description: "Kuzatuvni to'xtatish" },
-    ],
+    commands: botCommands(DEFAULT_LANG),
   }).catch((err) => console.warn("[bot] setMyCommands:", err.message))
+
+  await tg("setMyCommands", {
+    commands: botCommands("ru"),
+    language_code: "ru",
+  }).catch((err) => console.warn("[bot] setMyCommands ru:", err.message))
+
+  await tg("setMyCommands", {
+    commands: botCommands("uz"),
+    language_code: "uz",
+  }).catch((err) => console.warn("[bot] setMyCommands uz:", err.message))
 
   // Dev polling: zaxira reconcile shu jarayonda (prod webhook — backend da).
   reconcilePending().catch((err) => console.error("[bot] reconcile error:", err.message))

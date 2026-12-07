@@ -24,6 +24,9 @@ import debugRoutes from "./debug.routes.js"
 import subjectRoutes from "./subject.routes.js"
 import roleRoutes from "./role.routes.js"
 import leadRoutes from "./lead.routes.js"
+import roomRoutes from "./room.routes.js"
+import discountRoutes from "./discount.routes.js"
+import expenseRoutes from "./expense.routes.js"
 
 const router = Router()
 
@@ -31,6 +34,9 @@ router.use("/auth", authRoutes)
 router.use("/subjects", subjectRoutes)
 router.use("/roles", roleRoutes)
 router.use("/leads", leadRoutes)
+router.use("/rooms", roomRoutes)
+router.use("/discounts", discountRoutes)
+router.use("/expenses", expenseRoutes)
 router.use("/groups", groupRoutes)
 router.use("/students", studentRoutes)
 router.use("/homework", homeworkRoutes)

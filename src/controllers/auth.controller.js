@@ -26,6 +26,20 @@ function tokensFor(user) {
   }
 }
 
+/** Same shape as GET /auth/me — resolved RBAC, not raw legacy grants. */
+async function authUserPayload(user) {
+  const { resolveUserAccess } = await import("../services/rbac.service.js")
+  const access = await resolveUserAccess(user)
+  const safe = user.toSafeJSON()
+  return {
+    ...safe,
+    role: access.role,
+    teaches: access.teaches,
+    permissions: access.permissions,
+    legacyPermissions: access.legacyPermissions,
+  }
+}
+
 export const register = asyncHandler(async (req, res) => {
   if (isProd && !env.allowPublicRegistration) {
     throw ApiError.forbidden("Public registration is disabled")
@@ -81,7 +95,7 @@ export const login = asyncHandler(async (req, res) => {
   })
 
   const orgStatus = await orgStatusFor(user)
-  res.json({ user: user.toSafeJSON(), orgStatus, ...tokensFor(user) })
+  res.json({ user: await authUserPayload(user), orgStatus, ...tokensFor(user) })
 })
 
 export const refresh = asyncHandler(async (req, res) => {
@@ -128,17 +142,8 @@ export const me = asyncHandler(async (req, res) => {
   if (!user) throw ApiError.unauthorized()
   if (user.deletedAt) throw ApiError.forbidden("This account has been deactivated")
   const orgStatus = await orgStatusFor(user)
-  const { resolveUserAccess } = await import("../services/rbac.service.js")
-  const access = await resolveUserAccess(user)
-  const safe = user.toSafeJSON()
   res.json({
-    user: {
-      ...safe,
-      role: access.role,
-      teaches: access.teaches,
-      permissions: access.permissions,
-      legacyPermissions: access.legacyPermissions,
-    },
+    user: await authUserPayload(user),
     orgStatus,
   })
 })
@@ -155,18 +160,9 @@ export const updateMe = asyncHandler(async (req, res) => {
   }
   await user.save()
 
-  const { resolveUserAccess } = await import("../services/rbac.service.js")
-  const access = await resolveUserAccess(user)
   const orgStatus = await orgStatusFor(user)
-  const safe = user.toSafeJSON()
   res.json({
-    user: {
-      ...safe,
-      role: access.role,
-      teaches: access.teaches,
-      permissions: access.permissions,
-      legacyPermissions: access.legacyPermissions,
-    },
+    user: await authUserPayload(user),
     orgStatus,
   })
 })

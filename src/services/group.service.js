@@ -170,10 +170,28 @@ async function loadTeacherNamesById(teacherIds) {
 }
 
 /** API shape: group fields + studentIds resolved from User.groupId. */
-export function serializeGroup(group, studentIds = [], teacherName = null, subject = null) {
-  const base = { ...groupToObject(group), studentIds, teacherName }
+export function serializeGroup(group, studentIds = [], teacherName = null, subject = null, room = null) {
+  const base = { ...groupToObject(group), studentIds, teacherName, room: room ?? null }
   if (subject) base.subject = subjectSummary(subject)
   return base
+}
+
+async function loadRoomsByIds(roomIds) {
+  const ids = [...new Set(roomIds.filter(Boolean).map(String))]
+  if (ids.length === 0) return new Map()
+  const { Room } = await import("../models/Room.js")
+  const rooms = await Room.find({ _id: { $in: ids } }).select("_id name capacity archived")
+  return new Map(
+    rooms.map((room) => [
+      String(room._id),
+      {
+        id: room._id,
+        name: room.name,
+        capacity: typeof room.capacity === "number" ? room.capacity : null,
+        archived: room.archived === true,
+      },
+    ]),
+  )
 }
 
 export async function serializeGroupDoc(group) {
@@ -189,7 +207,12 @@ export async function serializeGroupDoc(group) {
     const map = await loadSubjectsByIds([group.subjectId])
     subject = map.get(String(group.subjectId)) ?? null
   }
-  return serializeGroup(group, studentIds, teacherName, subject)
+  let room = null
+  if (group.roomId) {
+    const map = await loadRoomsByIds([group.roomId])
+    room = map.get(String(group.roomId)) ?? null
+  }
+  return serializeGroup(group, studentIds, teacherName, subject, room)
 }
 
 export async function serializeGroups(groups) {
@@ -197,12 +220,14 @@ export async function serializeGroups(groups) {
   const memberMap = await loadMemberIdsByGroupIds(groups.map((g) => g._id))
   const teacherNameMap = await loadTeacherNamesById(groups.map((g) => g.teacherId))
   const subjectMap = await loadSubjectsByIds(groups.map((g) => g.subjectId))
+  const roomMap = await loadRoomsByIds(groups.map((g) => g.roomId))
   return groups.map((g) =>
     serializeGroup(
       g,
       memberMap.get(g._id) ?? [],
       g.teacherId ? teacherNameMap.get(String(g.teacherId)) ?? null : null,
       g.subjectId ? subjectMap.get(String(g.subjectId)) ?? null : null,
+      g.roomId ? roomMap.get(String(g.roomId)) ?? null : null,
     ),
   )
 }

@@ -1,5 +1,6 @@
 import { User } from "../models/User.js"
 import { Group } from "../models/Group.js"
+import { Role } from "../models/Role.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import { hashPassword } from "../utils/password.js"
@@ -19,7 +20,12 @@ import {
   isAdminType,
 } from "../constants/userTypes.js"
 import { STAFF_PERMISSION_CATALOG } from "../constants/staffPermissions.js"
-import { normalizePermissions } from "../services/permissions.service.js"
+import {
+  normalizePermissions,
+  unknownPermissions,
+} from "../services/permissions.service.js"
+import { ASSIGNABLE_PRESET_KEYS, userTypeForRoleKey } from "../constants/rbac.js"
+import { ensureOrgPresetRoles, resolveUserAccess } from "../services/rbac.service.js"
 
 function assertCanManage(actor, target) {
   if (actor.id === target._id) {
@@ -59,6 +65,27 @@ async function findStaffById(id, req) {
   return user
 }
 
+/** Staff JSON: RBAC in `permissions`, raw extras in `legacyPermissions`. */
+async function withRoleJson(user) {
+  const access = await resolveUserAccess(user)
+  const safe = user.toSafeJSON()
+  return {
+    ...safe,
+    role: access.role,
+    teaches: access.teaches,
+    permissions: access.permissions,
+    legacyPermissions: access.legacyPermissions,
+  }
+}
+
+function resolveCreateRoleKey(body, actorType) {
+  if (body.roleKey) return String(body.roleKey)
+  if (body.type === USER_TYPES.SUPER_ADMIN) return "super_admin"
+  if (body.type === USER_TYPES.TEACHER) return "teacher"
+  if (body.type === USER_TYPES.ADMIN) return "administrator"
+  return null
+}
+
 export const listUsers = asyncHandler(async (req, res) => {
   const types = manageableTypes(req.user.type)
   const users = await User.find({ type: { $in: types }, ...tenantFilter(req) }).sort({
@@ -67,24 +94,61 @@ export const listUsers = asyncHandler(async (req, res) => {
   for (const u of users) {
     if (!u.login && u.email) await ensureLoginField(u)
   }
-  res.json(users.map((u) => u.toSafeJSON()))
+  res.json(await Promise.all(users.map((u) => withRoleJson(u))))
 })
 
 export const getUser = asyncHandler(async (req, res) => {
   const user = await findStaffById(req.params.id, req)
   if (!user) throw ApiError.notFound("User not found")
   assertCanManage(req.user, user)
-  res.json(user.toSafeJSON())
+  res.json(await withRoleJson(user))
 })
 
 export const createUser = asyncHandler(async (req, res) => {
-  const { name, login, email, type } = req.body
-  assertTypeAssignable(req.user.type, type)
+  const { name, login, email } = req.body
+  const roleKey = resolveCreateRoleKey(req.body, req.user.type)
+  if (!roleKey) throw ApiError.badRequest("roleKey or type is required")
+
+  let type
+  let roleDoc = null
+  const orgId = resolveOrgId(req)
+
+  if (roleKey === "super_admin") {
+    if (req.user.type !== USER_TYPES.SUPER_ADMIN) {
+      throw ApiError.forbidden("You cannot assign the super_admin type")
+    }
+    type = USER_TYPES.SUPER_ADMIN
+  } else {
+    if (!ASSIGNABLE_PRESET_KEYS.includes(roleKey) && roleKey !== "owner") {
+      throw ApiError.badRequest("Unknown roleKey")
+    }
+    if (roleKey === "owner" || roleKey === "director") {
+      if (req.user.type !== USER_TYPES.SUPER_ADMIN) {
+        const actorAccess = await resolveUserAccess(await User.findById(req.user.id))
+        if (actorAccess.role?.key !== "owner" && roleKey === "owner") {
+          throw ApiError.forbidden("Only the owner can assign the Owner role")
+        }
+        if (
+          roleKey === "director" &&
+          actorAccess.role?.key !== "owner" &&
+          actorAccess.role?.key !== "director"
+        ) {
+          throw ApiError.forbidden("You cannot assign the Director role")
+        }
+      }
+    }
+    type = userTypeForRoleKey(roleKey, req.user.type)
+    assertTypeAssignable(req.user.type, type)
+    if (orgId) {
+      await ensureOrgPresetRoles(orgId)
+      roleDoc = await Role.findOne({ orgId, key: roleKey })
+      if (!roleDoc) throw ApiError.badRequest("Role not found in organization")
+    }
+  }
 
   const normalizedLogin = normalizeLogin(login)
   if (!normalizedLogin) throw ApiError.badRequest("Login is required")
 
-  const orgId = resolveOrgId(req)
   const taken = await User.findOne({
     orgId,
     $or: [{ login: normalizedLogin }, { email: normalizedLogin }],
@@ -103,6 +167,7 @@ export const createUser = asyncHandler(async (req, res) => {
 
   const plainPassword = generatePassword()
   const passwordHash = await hashPassword(plainPassword)
+  const teaches = roleDoc?.teachesDefault === true || type === USER_TYPES.TEACHER
 
   const user = await User.create(
     withOrgId(req, {
@@ -111,6 +176,8 @@ export const createUser = asyncHandler(async (req, res) => {
       email: email?.trim().toLowerCase() || undefined,
       type,
       passwordHash,
+      roleId: roleDoc?._id ?? null,
+      teaches,
     }),
   )
 
@@ -121,11 +188,11 @@ export const createUser = asyncHandler(async (req, res) => {
     targetType: "user",
     targetId: user._id,
     targetLabel: user.name,
-    details: { type: user.type, login: user.login },
+    details: { type: user.type, login: user.login, roleKey },
   })
 
   res.status(201).json({
-    user: user.toSafeJSON(),
+    user: await withRoleJson(user),
     temporaryPassword: plainPassword,
   })
 })
@@ -247,13 +314,12 @@ function assertCanManagePermissions(actor, target) {
   if (target.type === USER_TYPES.SUPER_ADMIN) {
     throw ApiError.badRequest("Super admin permissions cannot be changed")
   }
-  if (actor.type === USER_TYPES.ADMIN) {
-    if (target.type !== USER_TYPES.TEACHER) {
-      throw ApiError.forbidden("Organization admins can only manage teacher permissions")
-    }
-    if (actor.orgId && target.orgId && actor.orgId !== target.orgId) {
-      throw ApiError.forbidden("You don't have access to this user")
-    }
+  if (actor.orgId && target.orgId && actor.orgId !== target.orgId) {
+    throw ApiError.forbidden("You don't have access to this user")
+  }
+  // Org admins may grant extras to teachers and non-owner staff accounts.
+  if (actor.type === USER_TYPES.ADMIN && !manageableTypes(actor.type).includes(target.type)) {
+    throw ApiError.forbidden("You don't have access to this user")
   }
 }
 
@@ -269,18 +335,26 @@ export const updateUserPermissions = asyncHandler(async (req, res) => {
   if (!target) throw ApiError.notFound("User not found")
   assertCanManagePermissions(req.user, target)
 
-  const permissions = normalizePermissions(req.body.permissions)
-  const user = await User.findByIdAndUpdate(target._id, { permissions }, { new: true })
+  const raw = Array.isArray(req.body.permissions) ? req.body.permissions : []
+  const unknown = unknownPermissions(raw)
+  if (unknown.length) {
+    throw ApiError.badRequest(`Unknown permissions: ${unknown.join(", ")}`)
+  }
+
+  const permissions = normalizePermissions(raw)
+  target.permissions = permissions
+  target.markModified("permissions")
+  await target.save()
 
   await recordAudit({
     req,
     action: "update_permissions",
     category: "users",
     targetType: "user",
-    targetId: user._id,
-    targetLabel: user.name,
+    targetId: target._id,
+    targetLabel: target.name,
     details: { permissions },
   })
 
-  res.json(user.toSafeJSON())
+  res.json(await withRoleJson(target))
 })

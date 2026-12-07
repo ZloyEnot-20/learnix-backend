@@ -1,0 +1,56 @@
+import { Router } from "express"
+import { protect } from "../middleware/protect.js"
+import { isStaff, isAdmin } from "../middleware/authorize.js"
+import { validate } from "../middleware/validate.js"
+import { z } from "zod"
+import * as ctrl from "../controllers/discount.controller.js"
+
+const router = Router()
+router.use(...protect, isStaff)
+
+router.get("/reasons", ctrl.listDiscountReasons)
+router.post(
+  "/reasons",
+  isAdmin,
+  validate({
+    body: z.object({ name: z.string().min(1).max(120) }),
+  }),
+  ctrl.createDiscountReason,
+)
+
+router.get("/report", ctrl.discountReport)
+router.get("/", ctrl.listDiscounts)
+router.post(
+  "/",
+  isAdmin,
+  validate({
+    body: z.object({
+      studentId: z.string().min(1),
+      groupId: z.string().min(1),
+      type: z.enum(["percent", "amount"]),
+      value: z.number().nonnegative(),
+      reasonId: z.string().min(1),
+      fromMonth: z.string().regex(/^\d{4}-\d{2}$/),
+      toMonth: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
+    }),
+  }),
+  ctrl.createDiscount,
+)
+router.patch(
+  "/:id",
+  isAdmin,
+  validate({
+    params: z.object({ id: z.string().min(1) }),
+    body: z.object({
+      type: z.enum(["percent", "amount"]).optional(),
+      value: z.number().nonnegative().optional(),
+      reasonId: z.string().min(1).optional(),
+      fromMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+      toMonth: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
+      active: z.boolean().optional(),
+    }),
+  }),
+  ctrl.updateDiscount,
+)
+
+export default router

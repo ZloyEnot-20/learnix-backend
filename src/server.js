@@ -11,6 +11,7 @@ import {
 } from "./services/telegram-webhook.service.js"
 import { startReconcileTimer } from "./services/telegram.service.js"
 import { attachLiveLessonRealtime } from "./realtime/live-lesson.io.js"
+import { startBillingJob } from "./services/billing-job.service.js"
 
 function start() {
   validateSecurityConfig()
@@ -48,6 +49,8 @@ function start() {
         stopReconcile = startReconcileTimer()
         console.log("[telegram] webhook mode — updates via POST webhook, reconcile in backend")
       }
+      startBillingJob()
+      console.log("[billing] monthly invoice job scheduled")
     })
     .catch(() => {
       /* connectDB already logged root cause via logMongoConnectError */

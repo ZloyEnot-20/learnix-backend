@@ -16,6 +16,11 @@ import {
   tenantFilter,
   withOrgId,
 } from "../services/tenantScope.service.js"
+import {
+  paymentPeriodMonth,
+  refreshOverdueStatuses,
+} from "../services/invoice.service.js"
+import { computeExpectedInvoiceAmount } from "../services/discount.service.js"
 
 export const listPayments = asyncHandler(async (req, res) => {
   const filter = { ...tenantFilter(req) }
@@ -27,6 +32,7 @@ export const listPayments = asyncHandler(async (req, res) => {
     const ids = await resourceGroupIds(req, STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL)
     if (ids !== null) filter.groupId = { $in: ids }
   }
+  if (req.user.orgId) await refreshOverdueStatuses(req.user.orgId)
   const payments = await Payment.find(filter).sort({ dueDate: -1 })
   res.json(payments)
 })
@@ -38,10 +44,42 @@ export const createPayment = asyncHandler(async (req, res) => {
   let paidAmount = Math.max(0, req.body.paidAmount ?? 0)
   if (req.body.status === "paid" && paidAmount === 0) paidAmount = amount
 
+  let periodMonth = req.body.periodMonth
+  if (!periodMonth && req.body.dueDate) {
+    periodMonth = paymentPeriodMonth({ dueDate: req.body.dueDate, periodMonth: null })
+  }
+
+  let discountAmount = Math.max(0, req.body.discountAmount ?? 0)
+  if (
+    req.body.groupId &&
+    req.body.studentId &&
+    periodMonth &&
+    req.body.discountAmount === undefined
+  ) {
+    const group = await Group.findById(req.body.groupId).select("monthlyFee")
+    const priced = await computeExpectedInvoiceAmount({
+      orgId: req.user.orgId,
+      studentId: req.body.studentId,
+      groupId: req.body.groupId,
+      periodMonth,
+      monthlyFee: group?.monthlyFee ?? amount,
+    })
+    discountAmount = priced.discountAmount
+  }
+
+  const method = ["cash", "card", "transfer"].includes(req.body.method)
+    ? req.body.method
+    : paidAmount > 0
+      ? "cash"
+      : null
+
   const payload = {
     ...req.body,
     amount,
     paidAmount,
+    periodMonth: periodMonth || undefined,
+    discountAmount,
+    method,
     status:
       req.body.status ??
       derivePaymentStatus(amount, paidAmount, req.body.dueDate),
@@ -122,6 +160,11 @@ export const markPaid = asyncHandler(async (req, res) => {
   payment.paidAmount = paidAmount
   payment.status = derivePaymentStatus(payment.amount, paidAmount, payment.dueDate)
   if (paidAmount > 0) payment.paidDate = new Date()
+  if (["cash", "card", "transfer"].includes(req.body?.method)) {
+    payment.method = req.body.method
+  } else if (paidAmount > 0 && !payment.method) {
+    payment.method = "cash"
+  }
   await payment.save()
 
   const [student, group] = await Promise.all([

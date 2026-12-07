@@ -1,7 +1,10 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { PRESET_ROLES } from "../constants/rbac.js"
-import { hasRbacPermission as check } from "../services/rbac.service.js"
+import {
+  hasRbacPermission as check,
+  applyLegacyPermissionGrants,
+} from "../services/rbac.service.js"
 
 describe("RBAC presets", () => {
   it("accountant cannot view leads", () => {
@@ -27,5 +30,14 @@ describe("RBAC presets", () => {
     const perms = PRESET_ROLES.sales.permissions
     assert.equal(check(perms, "leads", "create"), true)
     assert.equal(check(perms, "payroll", "view"), false)
+  })
+
+  it("legacy view_all upgrades own-scope to all", () => {
+    const merged = applyLegacyPermissionGrants(PRESET_ROLES.teacher.permissions, [
+      "students.view_all",
+      "leads.manage",
+    ])
+    assert.equal(check(merged, "students", "view"), true)
+    assert.equal(check(merged, "leads", "create"), true)
   })
 })

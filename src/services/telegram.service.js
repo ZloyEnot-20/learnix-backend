@@ -14,13 +14,23 @@ import { ParentLink } from "../models/ParentLink.js"
 import { User } from "../models/User.js"
 import { Submission } from "../models/Submission.js"
 import { Homework } from "../models/Homework.js"
+import {
+  DEFAULT_LANG,
+  btn,
+  copy,
+  fmtDateLong,
+  menuKeyboard,
+  roleKeyboard,
+  statusPlain,
+  subjectLabel as subjectLabelLocalized,
+} from "../bot/telegram-copy.js"
 
 const API = `https://api.telegram.org/bot${env.telegram.botToken}`
 const TG_TIMEOUT_MS = Number(process.env.TELEGRAM_API_TIMEOUT_MS ?? 15_000)
 const KEYBOARD_CACHE_TTL_MS = 60_000
 
 let reconcileRunning = false
-const keyboardCache = new Map() // chatId -> { linked, expiresAt }
+const keyboardCache = new Map() // chatId -> { linked, lang, expiresAt }
 
 // ─── Telegram API ─────────────────────────────────────────────────────────────
 export async function tg(method, body, { signal, timeoutMs = TG_TIMEOUT_MS } = {}) {
@@ -56,38 +66,23 @@ export function sendMessage(chatId, text, extra = {}) {
 }
 
 // ─── Doimiy pastki menyu (reply keyboard) ─────────────────────────────────────
-export const BTN_STUDENT = "👨‍🎓 Men o'quvchiman"
-export const BTN_PARENT = "👨‍👩‍👧 Men ota-onaman"
-export const BTN_ORG = "🏢 Men tashkilotman"
-export const BTN_TASKS = "📋 Vazifalar"
-export const BTN_RESULTS = "📊 Natijalar"
-export const BTN_CHILDREN = "👨‍👩‍👧 Farzandlarim"
-export const BTN_HELP = "ℹ️ Yordam"
-export const BTN_CONTACT = "📱 Telefon raqamni ulashish"
+/** @deprecated Prefer btn("student", lang) — kept for imports that compare labels. */
+export const BTN_STUDENT = btn("student", DEFAULT_LANG)
+export const BTN_PARENT = btn("parent", DEFAULT_LANG)
+export const BTN_ORG = btn("org", DEFAULT_LANG)
+export const BTN_TASKS = btn("tasks", DEFAULT_LANG)
+export const BTN_RESULTS = btn("results", DEFAULT_LANG)
+export const BTN_CHILDREN = btn("children", DEFAULT_LANG)
+export const BTN_HELP = btn("help", DEFAULT_LANG)
+export const BTN_CONTACT = btn("contact", DEFAULT_LANG)
 
 /** Yangi foydalanuvchi — rol tanlash + yordam. */
-export const ROLE_KEYBOARD = {
-  keyboard: [
-    [{ text: BTN_STUDENT }],
-    [{ text: BTN_PARENT }],
-    [{ text: BTN_ORG }],
-    [{ text: BTN_HELP }],
-  ],
-  resize_keyboard: true,
-  is_persistent: true,
-}
+export const ROLE_KEYBOARD = roleKeyboard(DEFAULT_LANG)
 
 /** Ulangan ota-ona — navigatsiya + telefon ulashish. */
-export const MENU_KEYBOARD = {
-  keyboard: [
-    [{ text: BTN_TASKS }, { text: BTN_RESULTS }],
-    [{ text: BTN_CHILDREN }, { text: BTN_HELP }],
-    [{ text: BTN_CONTACT, request_contact: true }],
-  ],
-  resize_keyboard: true,
-  is_persistent: true,
-}
+export const MENU_KEYBOARD = menuKeyboard(DEFAULT_LANG)
 
+/** @deprecated Use resolveMenuCommand from telegram-copy. */
 export const MENU_BUTTONS = {
   [BTN_TASKS]: "/vazifalar",
   [BTN_RESULTS]: "/natijalar",
@@ -96,15 +91,19 @@ export const MENU_BUTTONS = {
 }
 
 /** Chat holatiga qarab doimiy klaviaturani qaytaradi (qisqa TTL kesh). */
-export async function getKeyboardForChat(chatId) {
+export async function getKeyboardForChat(chatId, lang = DEFAULT_LANG) {
   const key = String(chatId)
   const cached = keyboardCache.get(key)
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.linked ? MENU_KEYBOARD : ROLE_KEYBOARD
+  if (cached && cached.expiresAt > Date.now() && cached.lang === lang) {
+    return cached.linked ? menuKeyboard(lang) : roleKeyboard(lang)
   }
   const linked = await ParentLink.exists({ chatId: key })
-  keyboardCache.set(key, { linked: Boolean(linked), expiresAt: Date.now() + KEYBOARD_CACHE_TTL_MS })
-  return linked ? MENU_KEYBOARD : ROLE_KEYBOARD
+  keyboardCache.set(key, {
+    linked: Boolean(linked),
+    lang,
+    expiresAt: Date.now() + KEYBOARD_CACHE_TTL_MS,
+  })
+  return linked ? menuKeyboard(lang) : roleKeyboard(lang)
 }
 
 /** ParentLink o'zgarganda keshni tozalash. */
@@ -114,8 +113,8 @@ export function invalidateKeyboardCache(chatId) {
 }
 
 /** Xabar yuboradi va doimiy menyuni biriktiradi (agar boshqa markup berilmagan bo'lsa). */
-export async function sendMessageWithMenu(chatId, text, extra = {}) {
-  const markup = extra.reply_markup ?? (await getKeyboardForChat(chatId))
+export async function sendMessageWithMenu(chatId, text, extra = {}, lang = DEFAULT_LANG) {
+  const markup = extra.reply_markup ?? (await getKeyboardForChat(chatId, lang))
   return sendMessage(chatId, text, { ...extra, reply_markup: markup })
 }
 
@@ -134,32 +133,9 @@ export function fmtDate(date) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`
 }
 
-const MONTHS_UZ = [
-  "yanvar",
-  "fevral",
-  "mart",
-  "aprel",
-  "may",
-  "iyun",
-  "iyul",
-  "avgust",
-  "sentabr",
-  "oktabr",
-  "noyabr",
-  "dekabr",
-]
-
-/** ISO yoki Date → «12 aprel 2026 yil». */
-export function fmtDateUzLong(date) {
-  if (!date) return "—"
-  const iso = String(date).match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (iso) {
-    const [, y, m, day] = iso
-    return `${Number(day)} ${MONTHS_UZ[Number(m) - 1]} ${y} yil`
-  }
-  const d = new Date(date)
-  if (Number.isNaN(d.getTime())) return String(date)
-  return `${d.getUTCDate()} ${MONTHS_UZ[d.getUTCMonth()]} ${d.getUTCFullYear()} yil`
+/** ISO yoki Date → localized long date. */
+export function fmtDateUzLong(date, lang = DEFAULT_LANG) {
+  return fmtDateLong(date, lang)
 }
 
 /** Sarlavha + qatorlardan toza "karta" tuzish (bo'sh qatorlar tashlanadi). */
@@ -167,128 +143,94 @@ export function card(title, lines = []) {
   return [title, ...lines.filter(Boolean)].join("\n")
 }
 
+/** @deprecated Decorative subject emoji removed from UX copy. */
 export const SUBJECT_EMOJI = {
-  reading: "📖",
-  listening: "🎧",
-  writing: "✍️",
-  speaking: "🗣️",
-  grammar: "🔤",
-  vocabulary: "📝",
+  reading: "",
+  listening: "",
+  writing: "",
+  speaking: "",
+  grammar: "",
+  vocabulary: "",
 }
 
-// Ota-onalar uchun oddiy, tushunarli fan nomlari (sleng va murakkab so'zlarsiz).
-const SUBJECT_LABEL = {
-  reading: "O'qish",
-  listening: "Tinglash",
-  writing: "Yozish",
-  speaking: "Gapirish",
-  grammar: "Grammatika",
-  vocabulary: "So'zlar (lug'at)",
-}
-
-export function subjectLabel(subject) {
-  return SUBJECT_LABEL[subject] ?? "Dars"
-}
-
-// Vazifa holatining oddiy tavsifi.
-const STATUS_PLAIN = {
-  pending: "Hali bajarilmagan",
-  in_progress: "Bajarilmoqda",
-  submitted: "Bajarildi",
-  graded: "Tekshirildi",
-}
-
-function attendanceStatusLine(status, childName) {
-  const name = esc(childName)
-  switch (status) {
-    case "present":
-      return `Farzandingiz <b>${name}</b> darsga keldi ✅`
-    case "absent":
-      return `Farzandingiz <b>${name}</b> darsga kelmadi ❌`
-    case "late":
-      return `Farzandingiz <b>${name}</b> darsga kechikib keldi ⏰`
-    case "excused":
-      return `Farzandingiz <b>${name}</b> sababli yo'q 📋`
-    default:
-      return `Farzandingiz <b>${name}</b> uchun davomat belgilandi 📌`
-  }
+export function subjectLabel(subject, lang = DEFAULT_LANG) {
+  return subjectLabelLocalized(subject, lang)
 }
 
 export const STATUS_UZ = {
-  pending: "🕓 Boshlanmagan",
-  in_progress: "⏳ Bajarilyapti",
-  submitted: "📨 Topshirilgan",
-  graded: "✅ Baholangan",
+  pending: statusPlain("pending", DEFAULT_LANG),
+  in_progress: statusPlain("in_progress", DEFAULT_LANG),
+  submitted: statusPlain("submitted", DEFAULT_LANG),
+  graded: statusPlain("graded", DEFAULT_LANG),
 }
 
-/** Bitta bildirishnomadan ota-ona uchun toza, oddiy o'zbekcha karta tuzish. */
-export function parentNotificationText(childName, note) {
+function joinLines(lines) {
+  return lines.filter((line) => line !== null && line !== undefined).join("\n")
+}
+
+/** Bitta bildirishnomadan ota-ona uchun toza karta tuzish. */
+export function parentNotificationText(childName, note, lang = DEFAULT_LANG) {
   const d = note.data ?? {}
   const taskName =
     d.homeworkTitle ??
     (note.title?.includes(":") ? note.title.split(":").slice(1).join(":").trim() : note.title)
 
-  const child = `👤 Farzandingiz: <b>${esc(childName)}</b>`
-  const subjLine = d.subject ? `📚 Mavzu: ${esc(subjectLabel(d.subject))}` : null
-  const taskLine = taskName ? `📝 Vazifa: <b>${esc(taskName)}</b>` : null
+  const child = copy.childLabel(lang, esc(childName))
+  const subjLine = d.subject ? copy.subjectLine(lang, esc(subjectLabel(d.subject, lang))) : null
+  const taskLine = taskName ? copy.taskLine(lang, esc(taskName)) : null
 
   switch (note.type) {
     case "homework": {
-      const due = d.dueAt ? `🗓 Topshirish muddati: <b>${fmtDate(d.dueAt)}</b>` : null
-      const status = `📌 Holati: ${STATUS_PLAIN[d.status] ?? "Hali bajarilmagan"}`
-      return card("📋 <b>Yangi uy vazifasi berildi</b>", ["", child, subjLine, taskLine, due, status])
+      const due = d.dueAt ? copy.dueLine(lang, esc(fmtDate(d.dueAt))) : null
+      const status = copy.statusDetail(lang, statusPlain(d.status, lang))
+      return joinLines([copy.newHomework(lang), "", child, subjLine, taskLine, due, status])
     }
     case "result": {
       const isCompleted = d.status === "submitted" || /complete/i.test(note.title ?? "")
-      // Sarlavhadan keyin bo'sh qator (card() bo'sh stringlarni tashlab yuboradi,
-      // shuning uchun "\n" ni sarlavhaning o'ziga qo'shamiz).
-      const head = isCompleted
-        ? "✅ <b>Farzandingiz vazifani bajardi</b>\n"
-        : "📊 <b>Vazifa tekshirildi</b>"
+      const head = isCompleted ? copy.homeworkCompleted(lang) : copy.homeworkGraded(lang)
       const score =
         typeof d.score === "number"
-          ? `⭐ Baho: <b>${d.score.toFixed(1)}</b>`
+          ? copy.scoreLine(lang, d.score.toFixed(1))
           : (() => {
               const m = (note.message ?? "").match(/(\d(?:\.\d)?)/)
-              return m ? `⭐ Baho: <b>${m[1]}</b>` : null
+              return m ? copy.scoreLine(lang, m[1]) : null
             })()
       const correct =
         typeof d.correctCount === "number" && typeof d.totalQuestions === "number"
-          ? `✔️ To'g'ri javoblar: ${d.correctCount}/${d.totalQuestions}`
+          ? copy.correctLine(lang, d.correctCount, d.totalQuestions)
           : null
-      return card(head, ["", child, subjLine, taskLine, correct])
+      return joinLines([head, "", child, subjLine, taskLine, score, correct])
     }
     case "reminder":
-      return card("⏰ <b>Eslatma</b>", ["", child, subjLine, taskLine])
+      return joinLines([copy.reminder(lang), "", child, subjLine, taskLine])
     case "achievement":
-      return card("🏆 <b>Yangi yutuq</b>", ["", child, subjLine, taskLine])
+      return joinLines([copy.achievement(lang), "", child, subjLine, taskLine])
     case "entry_test":
-      return card("📝 <b>Kirish testi</b>", ["", child, subjLine, taskLine])
+      return joinLines([copy.entryTest(lang), "", child, subjLine, taskLine])
     case "attendance": {
       const dateLine = d.lessonDate
-        ? `Dars sanasi: <b>${esc(fmtDateUzLong(d.lessonDate))}</b>`
+        ? copy.attendanceDate(lang, esc(fmtDateLong(d.lessonDate, lang)))
         : null
-      const statusLine = attendanceStatusLine(d.status, childName)
-      const canceledLine = d.canceled ? "⚠️ Dars bekor qilindi" : null
-      return [
-        "<b>Davomat haqida xabar</b>",
+      const statusLine = copy.attendanceStatus(lang, d.status, esc(childName))
+      const canceledLine = d.canceled ? copy.attendanceCanceled(lang) : null
+      return joinLines([
+        copy.attendanceHeader(lang),
         "",
         statusLine,
         dateLine ? "" : null,
         dateLine,
         canceledLine,
-      ]
-        .filter((line) => line !== null)
-        .join("\n")
+      ])
     }
     case "system":
       if (d.toParents) {
         const body = note.message?.trim() ? esc(note.message.trim()) : null
-        return card(`📩 <b>${esc(note.title || "Xabar")}</b>`, ["", child, body])
+        const title = esc(note.title || copy.genericMessage(lang).replace(/<\/?b>/g, ""))
+        return joinLines([`<b>${title}</b>`, "", child, body])
       }
-      return card("🔔 <b>Xabar</b>", ["", child, subjLine, taskLine])
+      return joinLines([copy.genericMessage(lang), "", child, subjLine, taskLine])
     default:
-      return card("🔔 <b>Xabar</b>", ["", child, subjLine, taskLine])
+      return joinLines([copy.genericMessage(lang), "", child, subjLine, taskLine])
   }
 }
 
@@ -296,12 +238,12 @@ export function parentNotificationText(childName, note) {
  * O'quvchining hali bajarilmagan (pending / in_progress) vazifalari ro'yxati.
  * Bajarilgan vazifa haqidagi xabar oxiriga qo'shiladi.
  */
-async function remainingTasksBlock(studentId) {
+async function remainingTasksBlock(studentId, lang = DEFAULT_LANG) {
   const subs = await Submission.find({
     studentId,
     status: { $in: ["pending", "in_progress"] },
   }).lean()
-  if (subs.length === 0) return "🎉 Boshqa vazifa qolmadi"
+  if (subs.length === 0) return copy.remainingNone(lang)
 
   const hwById = new Map(
     (await Homework.find({ _id: { $in: subs.map((s) => s.homeworkId) } }).lean()).map((h) => [
@@ -313,23 +255,23 @@ async function remainingTasksBlock(studentId) {
     .map((s) => hwById.get(s.homeworkId))
     .filter(Boolean)
     .sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))
-    .map((hw) => `• ${esc(hw.title)} — ${fmtDate(hw.dueAt)} gacha`)
+    .map((hw) => copy.remainingItem(lang, esc(hw.title), fmtDate(hw.dueAt)))
 
-  if (items.length === 0) return "🎉 Boshqa vazifa qolmadi"
-  return card(`📌 <b>Qolgan vazifalar (${items.length})</b>`, items)
+  if (items.length === 0) return copy.remainingNone(lang)
+  return joinLines([copy.remainingHeader(lang, items.length), ...items])
 }
 
 /**
  * Bildirishnoma matnini tuzadi. Vazifa bajarilgani haqidagi xabarga qo'shimcha
  * "Qolgan vazifalar" ro'yxati biriktiriladi (DB dan joriy holat bo'yicha).
  */
-async function composeMessage(childName, note) {
-  const base = parentNotificationText(childName, note)
+async function composeMessage(childName, note, lang = DEFAULT_LANG) {
+  const base = parentNotificationText(childName, note, lang)
   const isCompletedResult =
     note.type === "result" &&
     (note.data?.status === "submitted" || /complete/i.test(note.title ?? ""))
   if (!isCompletedResult || !note.studentId) return base
-  const remaining = await remainingTasksBlock(note.studentId)
+  const remaining = await remainingTasksBlock(note.studentId, lang)
   return `${base}\n\n${remaining}`
 }
 
@@ -351,15 +293,15 @@ export function shouldDeliverTelegram(note) {
  * jarayon egallasa — yuboramiz. Shu bois bir nechta jarayon (backend + bot)
  * baravar ishlasa ham dublikat bo'lmaydi.
  */
-async function deliverToChat(chatId, childName, note) {
+async function deliverToChat(chatId, childName, note, lang = DEFAULT_LANG) {
   const claim = await Notification.updateOne(
     { _id: note._id, deliveredChatIds: { $ne: chatId } },
     { $addToSet: { deliveredChatIds: chatId } },
   )
   if (claim.modifiedCount !== 1) return // boshqa jarayon allaqachon yubordi
   try {
-    await sendMessage(chatId, await composeMessage(childName, note), {
-      reply_markup: await getKeyboardForChat(chatId),
+    await sendMessage(chatId, await composeMessage(childName, note, lang), {
+      reply_markup: await getKeyboardForChat(chatId, lang),
     })
   } catch (err) {
     // Yuborilmadi — keyingi reconcile qayta urinishi uchun belgini qaytaramiz.
@@ -384,13 +326,13 @@ export async function deliverNotification(note) {
   ])
   if (links.length === 0) return
 
-  const childName = student?.name ?? "O'quvchi"
+  const childName = student?.name ?? copy.defaultChildName(DEFAULT_LANG)
   const notifiedAt = note.createdAt ?? new Date()
 
   await Promise.all(
     links.map(async (link) => {
       try {
-        await deliverToChat(link.chatId, childName, note)
+        await deliverToChat(link.chatId, childName, note, DEFAULT_LANG)
         await ParentLink.updateOne({ _id: link._id }, { lastNotifiedAt: notifiedAt })
       } catch (err) {
         console.error(`[tg] deliver ${note._id} to ${link.chatId}:`, err.message)
@@ -422,7 +364,7 @@ export async function reconcilePending(limitPerLink = 20) {
       if (notes.length === 0) continue
 
       const student = await User.findById(link.studentId).select("name").lean()
-      const childName = student?.name ?? "O'quvchi"
+      const childName = student?.name ?? copy.defaultChildName(DEFAULT_LANG)
 
       for (const note of notes) {
         if (!shouldDeliverTelegram(note)) {
@@ -434,7 +376,7 @@ export async function reconcilePending(limitPerLink = 20) {
           continue
         }
         try {
-          await deliverToChat(link.chatId, childName, note)
+          await deliverToChat(link.chatId, childName, note, DEFAULT_LANG)
           await ParentLink.updateOne({ _id: link._id }, { lastNotifiedAt: note.createdAt })
         } catch (err) {
           console.error(`[tg] reconcile ${note._id} to ${link.chatId}:`, err.message)

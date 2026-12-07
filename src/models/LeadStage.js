@@ -1,6 +1,36 @@
 import mongoose from "mongoose"
 import { uid } from "../utils/ids.js"
 
+/** Default accent colors keyed by built-in stage key. */
+export const DEFAULT_STAGE_COLORS = {
+  new: "#94a3b8",
+  contacted: "#0ea5e9",
+  trial: "#fbbf24",
+  paid: "#10b981",
+  lost: "#f43f5e",
+}
+
+/** Default opaque column background. */
+export const DEFAULT_COLUMN_COLOR = "#f3f4f6"
+
+/** Palette offered when creating custom columns (cycles by sort order). */
+export const STAGE_COLOR_PALETTE = [
+  "#94a3b8",
+  "#0ea5e9",
+  "#38bdf8",
+  "#14b8a6",
+  "#10b981",
+  "#84cc16",
+  "#fbbf24",
+  "#f59e0b",
+  "#f97316",
+  "#f43f5e",
+  "#e11d48",
+  "#a855f7",
+  "#8b5cf6",
+  "#6366f1",
+]
+
 /**
  * Per-org pipeline columns for leads (LX-46).
  * Keys stay stable; names are renamable by the center.
@@ -14,14 +44,20 @@ const leadStageSchema = new mongoose.Schema(
     nameRu: { type: String, required: true, trim: true },
     nameEn: { type: String, required: true, trim: true },
     sortOrder: { type: Number, default: 100 },
+    /** Header stripe accent hex, e.g. #0ea5e9. */
+    color: { type: String, default: null, trim: true },
+    /** Opaque column / header background hex. Defaults to neutral gray. */
+    columnColor: { type: String, default: null, trim: true },
     isWon: { type: Boolean, default: false },
     isLost: { type: Boolean, default: false },
+    deletedAt: { type: Date, default: null },
   },
   { timestamps: true, _id: false },
 )
 
 leadStageSchema.index({ orgId: 1, key: 1 }, { unique: true })
 leadStageSchema.index({ orgId: 1, sortOrder: 1 })
+leadStageSchema.index({ orgId: 1, deletedAt: 1, sortOrder: 1 })
 
 leadStageSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
@@ -32,8 +68,11 @@ leadStageSchema.methods.toSafeJSON = function toSafeJSON() {
     nameRu: this.nameRu,
     nameEn: this.nameEn,
     sortOrder: this.sortOrder ?? 100,
+    color: this.color || DEFAULT_STAGE_COLORS[this.key] || null,
+    columnColor: this.columnColor || DEFAULT_COLUMN_COLOR,
     isWon: this.isWon === true,
     isLost: this.isLost === true,
+    deletedAt: this.deletedAt ?? null,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   }
@@ -48,6 +87,7 @@ export const DEFAULT_LEAD_STAGES = [
     nameRu: "Новая",
     nameEn: "New",
     sortOrder: 10,
+    color: DEFAULT_STAGE_COLORS.new,
     isWon: false,
     isLost: false,
   },
@@ -57,6 +97,7 @@ export const DEFAULT_LEAD_STAGES = [
     nameRu: "Связались",
     nameEn: "Contacted",
     sortOrder: 20,
+    color: DEFAULT_STAGE_COLORS.contacted,
     isWon: false,
     isLost: false,
   },
@@ -66,6 +107,7 @@ export const DEFAULT_LEAD_STAGES = [
     nameRu: "Пробный урок",
     nameEn: "Trial lesson",
     sortOrder: 30,
+    color: DEFAULT_STAGE_COLORS.trial,
     isWon: false,
     isLost: false,
   },
@@ -75,6 +117,7 @@ export const DEFAULT_LEAD_STAGES = [
     nameRu: "Оплатил",
     nameEn: "Paid",
     sortOrder: 40,
+    color: DEFAULT_STAGE_COLORS.paid,
     isWon: true,
     isLost: false,
   },
@@ -84,6 +127,7 @@ export const DEFAULT_LEAD_STAGES = [
     nameRu: "Отказ",
     nameEn: "Lost",
     sortOrder: 50,
+    color: DEFAULT_STAGE_COLORS.lost,
     isWon: false,
     isLost: true,
   },

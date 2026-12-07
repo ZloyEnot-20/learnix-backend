@@ -1,31 +1,77 @@
 import { Lead } from "../models/Lead.js"
 import {
+  DEFAULT_COLUMN_COLOR,
   DEFAULT_LEAD_STAGES,
+  DEFAULT_STAGE_COLORS,
   LeadStage,
   LEAD_LOSS_REASONS,
   LEAD_SOURCES,
+  STAGE_COLOR_PALETTE,
 } from "../models/LeadStage.js"
 import { User } from "../models/User.js"
 import { ApiError } from "../utils/ApiError.js"
 import { assertTenantDoc, tenantFilter, withOrgId } from "./tenantScope.service.js"
 
-export async function ensureLeadStages(orgId) {
-  const existing = await LeadStage.find({ orgId }).sort({ sortOrder: 1 })
-  if (existing.length > 0) return existing
+const ACTIVE_STAGE_FILTER = { deletedAt: null }
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/
 
-  const docs = await LeadStage.insertMany(
-    DEFAULT_LEAD_STAGES.map((s) => ({
+function normalizeStageColor(raw) {
+  if (raw == null || raw === "") return null
+  const value = String(raw).trim()
+  if (!HEX_COLOR_RE.test(value)) {
+    throw ApiError.badRequest("Invalid stage color")
+  }
+  return value.toLowerCase()
+}
+
+export async function ensureLeadStages(orgId) {
+  const any = await LeadStage.exists({ orgId })
+  if (!any) {
+    await LeadStage.insertMany(
+      DEFAULT_LEAD_STAGES.map((s) => ({
+        orgId,
+        key: s.key,
+        nameUz: s.nameUz,
+        nameRu: s.nameRu,
+        nameEn: s.nameEn,
+        sortOrder: s.sortOrder,
+        color: s.color || DEFAULT_STAGE_COLORS[s.key] || null,
+        columnColor: s.columnColor || DEFAULT_COLUMN_COLOR,
+        isWon: s.isWon,
+        isLost: s.isLost,
+        deletedAt: null,
+      })),
+    )
+  } else {
+    // Backfill accent / column colors for stages created before those fields existed.
+    const missing = await LeadStage.find({
       orgId,
-      key: s.key,
-      nameUz: s.nameUz,
-      nameRu: s.nameRu,
-      nameEn: s.nameEn,
-      sortOrder: s.sortOrder,
-      isWon: s.isWon,
-      isLost: s.isLost,
-    })),
-  )
-  return docs.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      ...ACTIVE_STAGE_FILTER,
+      $or: [
+        { color: null },
+        { color: "" },
+        { color: { $exists: false } },
+        { columnColor: null },
+        { columnColor: "" },
+        { columnColor: { $exists: false } },
+      ],
+    })
+    for (const stage of missing) {
+      let dirty = false
+      if (!stage.color) {
+        stage.color =
+          DEFAULT_STAGE_COLORS[stage.key] ||
+          STAGE_COLOR_PALETTE[(stage.sortOrder ?? 0) % STAGE_COLOR_PALETTE.length]
+        dirty = true
+      }
+      if (!stage.columnColor) {
+        stage.columnColor = DEFAULT_COLUMN_COLOR
+        dirty = true
+      }
+      if (dirty) await stage.save()
+    }
+  }
+  return LeadStage.find({ orgId, ...ACTIVE_STAGE_FILTER }).sort({ sortOrder: 1 })
 }
 
 export async function listStages(req) {
@@ -37,11 +83,126 @@ export async function listStages(req) {
 
 export async function renameStage(req, stageId, patch) {
   const stage = await assertTenantDoc(LeadStage, stageId, req)
-  if (!stage) throw ApiError.notFound("Stage not found")
+  if (!stage || stage.deletedAt) throw ApiError.notFound("Stage not found")
   if (patch.nameUz != null) stage.nameUz = String(patch.nameUz).trim()
   if (patch.nameRu != null) stage.nameRu = String(patch.nameRu).trim()
   if (patch.nameEn != null) stage.nameEn = String(patch.nameEn).trim()
   if (patch.sortOrder != null) stage.sortOrder = Number(patch.sortOrder)
+  if (patch.color !== undefined) {
+    const next = normalizeStageColor(patch.color)
+    if (next) stage.color = next
+  }
+  if (patch.columnColor !== undefined) {
+    const next = normalizeStageColor(patch.columnColor)
+    if (next) stage.columnColor = next
+  }
+  await stage.save()
+  return stage.toSafeJSON()
+}
+
+function slugifyStageKey(raw) {
+  const base = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40)
+  return base || "stage"
+}
+
+export async function createStage(req, input = {}) {
+  const { orgId } = tenantFilter(req)
+  if (!orgId) throw ApiError.forbidden("Organization context required")
+  await ensureLeadStages(orgId)
+
+  const fallback = String(input.name || input.nameEn || input.nameRu || input.nameUz || "").trim()
+  const nameUz = String(input.nameUz || fallback).trim()
+  const nameRu = String(input.nameRu || fallback).trim()
+  const nameEn = String(input.nameEn || fallback).trim()
+  if (!nameUz || !nameRu || !nameEn) {
+    throw ApiError.badRequest("Stage name is required")
+  }
+
+  const baseKey = slugifyStageKey(nameEn || nameRu || nameUz)
+  let key = baseKey
+  let n = 1
+  while (await LeadStage.exists({ orgId, key })) {
+    key = `${baseKey}_${n++}`
+  }
+
+  let sortOrder = input.sortOrder != null ? Number(input.sortOrder) : null
+  if (sortOrder == null || Number.isNaN(sortOrder)) {
+    const last = await LeadStage.findOne({ orgId, ...ACTIVE_STAGE_FILTER })
+      .sort({ sortOrder: -1 })
+      .select("sortOrder")
+    sortOrder = (last?.sortOrder ?? 0) + 10
+  }
+
+  const color =
+    normalizeStageColor(input.color) ||
+    STAGE_COLOR_PALETTE[Math.floor(sortOrder / 10) % STAGE_COLOR_PALETTE.length]
+  const columnColor = normalizeStageColor(input.columnColor) || DEFAULT_COLUMN_COLOR
+
+  const stage = await LeadStage.create(
+    withOrgId(req, {
+      key,
+      nameUz,
+      nameRu,
+      nameEn,
+      sortOrder,
+      color,
+      columnColor,
+      isWon: false,
+      isLost: false,
+      deletedAt: null,
+    }),
+  )
+  return stage.toSafeJSON()
+}
+
+export async function deleteStage(req, stageId) {
+  const stage = await assertTenantDoc(LeadStage, stageId, req)
+  if (!stage || stage.deletedAt) throw ApiError.notFound("Stage not found")
+
+  const { orgId } = tenantFilter(req)
+  const activeCount = await LeadStage.countDocuments({ orgId, ...ACTIVE_STAGE_FILTER })
+  if (activeCount <= 1) {
+    throw ApiError.badRequest("Cannot delete the last pipeline column")
+  }
+
+  const fallback =
+    (await LeadStage.findOne({
+      orgId,
+      ...ACTIVE_STAGE_FILTER,
+      key: "new",
+      _id: { $ne: stageId },
+    })) ||
+    (await LeadStage.findOne({
+      orgId,
+      ...ACTIVE_STAGE_FILTER,
+      _id: { $ne: stageId },
+    }).sort({ sortOrder: 1 }))
+
+  if (fallback) {
+    await Lead.updateMany(
+      { orgId, stageId },
+      {
+        $set: { stageId: fallback._id },
+        $push: {
+          stageHistory: {
+            fromStageId: stageId,
+            toStageId: fallback._id,
+            changedById: req.user?.id || null,
+            changedByName: req.user?.name || "",
+            note: "stage_deleted",
+            at: new Date(),
+          },
+        },
+      },
+    )
+  }
+
+  stage.deletedAt = new Date()
   await stage.save()
   return stage.toSafeJSON()
 }

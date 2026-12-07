@@ -2,6 +2,7 @@ import { User } from "../models/User.js"
 import { Group } from "../models/Group.js"
 import { Submission } from "../models/Submission.js"
 import { Payment } from "../models/Payment.js"
+import { effectivePaidAmount } from "../services/paymentStatus.service.js"
 import { StudentLanguageProfile } from "../models/StudentLanguageProfile.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
@@ -548,14 +549,18 @@ export const getStudentProgress = asyncHandler(async (req, res) => {
     ? scored.reduce((a, b) => a + (b.score ?? 0), 0) / scored.length
     : null
 
-  const unpaid = payments.filter((p) => p.status !== "paid")
+  const unpaid = payments.filter((p) => {
+    const paid = effectivePaidAmount(p)
+    return paid < (p.amount ?? 0)
+  })
   const upcomingPayment = [...unpaid].sort(
     (a, b) => new Date(a.dueDate) - new Date(b.dueDate),
   )[0]
-  const unpaidTotal = unpaid.reduce((a, b) => a + b.amount, 0)
-  const paidTotal = payments
-    .filter((p) => p.status === "paid")
-    .reduce((a, b) => a + b.amount, 0)
+  const unpaidTotal = unpaid.reduce((sum, p) => {
+    const remaining = Math.max(0, (p.amount ?? 0) - effectivePaidAmount(p))
+    return sum + remaining
+  }, 0)
+  const paidTotal = payments.reduce((sum, p) => sum + effectivePaidAmount(p), 0)
 
   res.json({
     totalHomework: subs.length,

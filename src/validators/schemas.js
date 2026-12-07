@@ -66,6 +66,8 @@ export const createGroupSchema = {
       subjectId: z.string().min(1).optional(),
       studentIds: z.array(z.string()).optional(),
       monthlyFee: z.number().nonnegative().optional(),
+      roomId: z.string().min(1).nullable().optional(),
+      confirmConflicts: z.boolean().optional(),
       lessonWeekdays: lessonWeekdaysField,
       lessonStartTime: timeHHmm,
       lessonEndTime: timeHHmm,
@@ -81,6 +83,8 @@ export const updateGroupSchema = {
       teacherId: z.string().optional(),
       subjectId: z.string().min(1).optional().nullable(),
       monthlyFee: z.number().nonnegative().optional(),
+      roomId: z.string().min(1).nullable().optional(),
+      confirmConflicts: z.boolean().optional(),
       lessonWeekdays: lessonWeekdaysField.optional(),
       lessonStartTime: timeHHmm.optional(),
       lessonEndTime: timeHHmm.optional(),
@@ -438,8 +442,11 @@ export const createPaymentSchema = {
     groupId: z.string().min(1),
     amount: z.number().nonnegative(),
     paidAmount: z.number().nonnegative().optional(),
+    periodMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
     periodLabel: z.string().min(1).max(60),
     dueDate: z.coerce.date(),
+    method: z.enum(["cash", "card", "transfer"]).optional(),
+    discountAmount: z.number().nonnegative().optional(),
     status: z.enum(["pending", "partial", "paid", "overdue"]).optional(),
     notes: z.string().max(500).optional(),
   }),
@@ -451,6 +458,7 @@ export const updatePaymentSchema = {
     paidAmount: z.number().nonnegative().optional(),
     status: z.enum(["pending", "partial", "paid", "overdue"]).optional(),
     paidDate: z.coerce.date().nullable().optional(),
+    method: z.enum(["cash", "card", "transfer"]).optional(),
     notes: z.string().max(500).optional(),
   }),
 }
@@ -458,6 +466,7 @@ export const recordPaymentSchema = {
   params: idParam,
   body: z.object({
     paidAmount: z.number().positive().optional(),
+    method: z.enum(["cash", "card", "transfer"]).optional(),
   }),
 }
 
@@ -479,6 +488,8 @@ export const createLessonSchema = {
     date: dateOnly,
     topic: z.string().max(200).optional(),
     notes: z.string().max(2000).optional(),
+    roomId: z.string().min(1).nullable().optional(),
+    confirmConflicts: z.boolean().optional(),
   }),
 }
 
@@ -495,6 +506,8 @@ export const updateLessonSchema = {
     .object({
       topic: z.string().max(200).optional(),
       notes: z.string().max(2000).optional(),
+      roomId: z.string().min(1).nullable().optional(),
+      confirmConflicts: z.boolean().optional(),
       canceled: z.boolean().optional(),
       cancelReason: z.string().max(1000).optional(),
       attendance: z
@@ -513,13 +526,6 @@ export const updateLessonSchema = {
           code: z.ZodIssueCode.custom,
           message: "Comment is required when canceling a lesson",
           path: ["cancelReason"],
-        })
-      }
-      if (data.attendance?.length && !data.topic?.trim()) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Topic is required when saving attendance",
-          path: ["topic"],
         })
       }
     }),
@@ -951,7 +957,21 @@ export const createUserSchema = {
     name: z.string().min(1).max(120),
     login: z.string().min(1).max(64),
     email: optionalEmail,
-    type: staffTypeSuper,
+    /** @deprecated Prefer roleKey — kept for older clients. */
+    type: staffTypeSuper.optional(),
+    roleKey: z
+      .enum([
+        "super_admin",
+        "owner",
+        "director",
+        "administrator",
+        "accountant",
+        "sales",
+        "teacher",
+      ])
+      .optional(),
+  }).refine((b) => Boolean(b.roleKey || b.type), {
+    message: "roleKey or type is required",
   }),
 }
 
@@ -979,12 +999,16 @@ export const updateOrgSettingsSchema = {
       allowScreenshots: z.boolean().optional(),
       entryTestAutocomplete: z.boolean().optional(),
       failHomeworkOnAppExit: z.boolean().optional(),
+      billingDueDay: z.number().int().min(1).max(28).optional(),
+      prorateInvoices: z.boolean().optional(),
     })
     .refine(
       (data) =>
         data.allowScreenshots !== undefined ||
         data.entryTestAutocomplete !== undefined ||
-        data.failHomeworkOnAppExit !== undefined,
+        data.failHomeworkOnAppExit !== undefined ||
+        data.billingDueDay !== undefined ||
+        data.prorateInvoices !== undefined,
       { message: "At least one setting is required" },
     ),
 }

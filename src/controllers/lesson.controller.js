@@ -35,8 +35,24 @@ import {
   syncScheduledLessons,
 
 } from "../services/lesson-schedule.service.js"
+import {
+  assertNoConflicts,
+  assertRoomAssignable,
+  findLessonRoomConflicts,
+  resolveRoomRef,
+} from "../services/schedule-conflict.service.js"
 
+const DEFAULT_LESSON_TOPIC = "Lesson"
 
+async function serializeLessonWithRoom(doc, group) {
+  const json = serializeLesson(doc)
+  const effectiveRoomId = doc.roomId || group?.roomId || null
+  json.roomId = doc.roomId ?? null
+  json.room = effectiveRoomId
+    ? await resolveRoomRef(effectiveRoomId, group?.orgId || doc.orgId)
+    : null
+  return json
+}
 
 function parseDateOnly(value) {
 
@@ -146,7 +162,7 @@ export const listLessons = asyncHandler(async (req, res) => {
 
   const lessons = await LessonSession.find(filter).sort({ date: -1 })
 
-  res.json(lessons.map(serializeLesson))
+  res.json(await Promise.all(lessons.map((lesson) => serializeLessonWithRoom(lesson, group))))
 
 })
 
@@ -155,8 +171,9 @@ export const listLessons = asyncHandler(async (req, res) => {
 export const getLesson = asyncHandler(async (req, res) => {
 
   const lesson = await assertTenantDoc(LessonSession, req.params.id, req)
+  const group = await assertOrgGroup(lesson.groupId, req)
 
-  res.json(serializeLesson(lesson))
+  res.json(await serializeLessonWithRoom(lesson, group))
 
 })
 
@@ -164,7 +181,7 @@ export const getLesson = asyncHandler(async (req, res) => {
 
 export const createLesson = asyncHandler(async (req, res) => {
 
-  const { groupId, date, topic, notes } = req.body
+  const { groupId, date, topic, notes, roomId, confirmConflicts } = req.body
 
   const group = await assertOrgGroup(groupId, req)
 
@@ -186,7 +203,20 @@ export const createLesson = asyncHandler(async (req, res) => {
 
   if (existing) throw ApiError.conflict("A lesson already exists for this date")
 
-
+  let nextRoomId = roomId === undefined ? undefined : roomId || null
+  if (nextRoomId) {
+    await assertRoomAssignable(nextRoomId, group.orgId, { allowArchived: true })
+    const conflicts = await findLessonRoomConflicts({
+      orgId: group.orgId,
+      groupId: group._id,
+      roomId: nextRoomId,
+      date: lessonDate,
+      lessonStartTime: group.lessonStartTime,
+      lessonEndTime: group.lessonEndTime,
+      teacherId: group.teacherId ?? null,
+    })
+    assertNoConflicts(conflicts, confirmConflicts === true)
+  }
 
   const lesson = await LessonSession.create(
 
@@ -199,6 +229,8 @@ export const createLesson = asyncHandler(async (req, res) => {
       topic: topic?.trim() || undefined,
 
       notes: notes?.trim() || undefined,
+
+      ...(nextRoomId !== undefined ? { roomId: nextRoomId } : {}),
 
       attendance: buildAttendance(studentIds),
 
@@ -228,7 +260,7 @@ export const createLesson = asyncHandler(async (req, res) => {
 
 
 
-  res.status(201).json(serializeLesson(lesson))
+  res.status(201).json(await serializeLessonWithRoom(lesson, group))
 
 })
 
@@ -249,6 +281,15 @@ export const updateLesson = asyncHandler(async (req, res) => {
   if (req.body.topic !== undefined) patch.topic = req.body.topic?.trim() || undefined
 
   if (req.body.notes !== undefined) patch.notes = req.body.notes?.trim() || undefined
+
+  if (req.body.roomId !== undefined) {
+    if (req.body.roomId) {
+      await assertRoomAssignable(req.body.roomId, group.orgId, { allowArchived: true })
+      patch.roomId = req.body.roomId
+    } else {
+      patch.roomId = null
+    }
+  }
 
   if (req.body.canceled !== undefined) {
     if (req.body.canceled === true) {
@@ -318,6 +359,9 @@ export const updateLesson = asyncHandler(async (req, res) => {
 
     patch.attendance = buildAttendance(studentIds, next)
     patch.attendanceMarked = true
+    if (!patch.topic && !lesson.topic) {
+      patch.topic = DEFAULT_LESSON_TOPIC
+    }
     attendanceNotifyPayload = {
       previousAttendance: lesson.attendance,
       nextAttendance: patch.attendance,
@@ -327,7 +371,24 @@ export const updateLesson = asyncHandler(async (req, res) => {
 
   }
 
-
+  const effectiveRoomId =
+    patch.roomId !== undefined ? patch.roomId : lesson.roomId || group.roomId || null
+  if (effectiveRoomId && (req.body.roomId !== undefined || Array.isArray(req.body.attendance))) {
+    const conflicts = await findLessonRoomConflicts({
+      orgId: group.orgId,
+      groupId: group._id,
+      lessonId: lesson._id,
+      roomId: effectiveRoomId,
+      date: lesson.date,
+      lessonStartTime: group.lessonStartTime,
+      lessonEndTime: group.lessonEndTime,
+      teacherId: group.teacherId ?? null,
+    })
+    // Only enforce when the lesson room override is being set/changed.
+    if (req.body.roomId !== undefined) {
+      assertNoConflicts(conflicts, req.body.confirmConflicts === true)
+    }
+  }
 
   patch.updatedAt = new Date()
 
@@ -375,7 +436,7 @@ export const updateLesson = asyncHandler(async (req, res) => {
 
 
 
-  res.json(serializeLesson(updated))
+  res.json(await serializeLessonWithRoom(updated, group))
 
 })
 

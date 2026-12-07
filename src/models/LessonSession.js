@@ -24,6 +24,8 @@ const lessonSessionSchema = new mongoose.Schema(
     notes: { type: String, trim: true },
     /** Auto-created from group lessonWeekdays schedule. */
     fromSchedule: { type: Boolean, default: false },
+    /** Optional one-off room override for this lesson (LX-37). */
+    roomId: { type: String, ref: "Room", default: null },
     canceled: { type: Boolean, default: false },
     cancelReason: { type: String, trim: true },
     /** Set when teacher saves attendance for this lesson. */

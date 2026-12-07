@@ -145,7 +145,13 @@ export const updateOrgSettings = asyncHandler(async (req, res) => {
   const orgId = resolveOrgId(req)
   if (!orgId) throw ApiError.forbidden("Organization context required")
 
-  const { allowScreenshots, entryTestAutocomplete, failHomeworkOnAppExit } = req.body
+  const {
+    allowScreenshots,
+    entryTestAutocomplete,
+    failHomeworkOnAppExit,
+    billingDueDay,
+    prorateInvoices,
+  } = req.body
 
   await ensurePlatformDb()
   const Organization = getOrganizationModel()
@@ -172,6 +178,21 @@ export const updateOrgSettings = asyncHandler(async (req, res) => {
     details.failHomeworkOnAppExit = {
       from: previous.failHomeworkOnAppExit,
       to: failHomeworkOnAppExit,
+    }
+  }
+  if (billingDueDay !== undefined) {
+    const day = Number(billingDueDay)
+    if (!Number.isFinite(day) || day < 1 || day > 28) {
+      throw ApiError.badRequest("billingDueDay must be between 1 and 28")
+    }
+    $set["settings.billingDueDay"] = Math.floor(day)
+    details.billingDueDay = { from: previous.billingDueDay, to: Math.floor(day) }
+  }
+  if (prorateInvoices !== undefined) {
+    $set["settings.prorateInvoices"] = Boolean(prorateInvoices)
+    details.prorateInvoices = {
+      from: previous.prorateInvoices,
+      to: Boolean(prorateInvoices),
     }
   }
 

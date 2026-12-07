@@ -116,6 +116,15 @@ export const PRESET_ROLES = {
   },
 }
 
+/** Staff roles that can be assigned when creating users (excludes owner). */
+export const ASSIGNABLE_PRESET_KEYS = [
+  "director",
+  "administrator",
+  "accountant",
+  "sales",
+  "teacher",
+]
+
 export function parsePermission(raw) {
   if (typeof raw !== "string") return null
   const [base, scopeRaw] = raw.split(":")
@@ -123,4 +132,11 @@ export function parsePermission(raw) {
   if (!module || !action) return null
   const scope = scopeRaw === "own" ? "own" : "all"
   return { module, action, scope }
+}
+
+/** Map a preset role key to User.type for account creation. */
+export function userTypeForRoleKey(roleKey, actorType) {
+  if (roleKey === "super_admin" && actorType === "super_admin") return "super_admin"
+  if (roleKey === "teacher") return "teacher"
+  return "admin"
 }

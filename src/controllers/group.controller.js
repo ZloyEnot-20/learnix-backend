@@ -22,6 +22,11 @@ import {
 import { USER_TYPES } from "../constants/userTypes.js"
 import { pruneOrphanedScheduledLessons } from "../services/lesson-schedule.service.js"
 import { getEnglishSubjectId, ensureOrgDefaultSubjects } from "../services/subject.service.js"
+import {
+  assertNoConflicts,
+  assertRoomAssignable,
+  findGroupScheduleConflicts,
+} from "../services/schedule-conflict.service.js"
 
 export const listGroups = asyncHandler(async (req, res) => {
   const groups = await Group.find(groupListFilter(req)).sort({ createdAt: -1 })
@@ -53,15 +58,39 @@ export const createGroup = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("This group name is reserved for the entry test")
   }
   const teacherId = await resolveGroupTeacherId(req, req.body.teacherId)
-  const { studentIds, teacherId: _teacherId, ...body } = normalizeGroupLessonFields(req.body)
+  const {
+    studentIds,
+    teacherId: _teacherId,
+    confirmConflicts,
+    ...body
+  } = normalizeGroupLessonFields(req.body)
   if (req.user.orgId) await ensureOrgDefaultSubjects(req.user.orgId)
   const subjectId =
     body.subjectId || (req.user.orgId ? await getEnglishSubjectId(req.user.orgId) : undefined)
+
+  let roomId = body.roomId === undefined ? undefined : body.roomId || null
+  if (roomId) {
+    await assertRoomAssignable(roomId, req.user.orgId)
+  } else if (roomId === null) {
+    roomId = null
+  }
+
+  const conflicts = await findGroupScheduleConflicts({
+    orgId: req.user.orgId,
+    roomId: roomId ?? null,
+    teacherId,
+    lessonWeekdays: body.lessonWeekdays,
+    lessonStartTime: body.lessonStartTime,
+    lessonEndTime: body.lessonEndTime,
+  })
+  assertNoConflicts(conflicts, confirmConflicts === true)
+
   const group = await Group.create(
     withOrgId(req, {
       ...body,
       teacherId,
       subjectId,
+      ...(roomId !== undefined ? { roomId } : {}),
     }),
   )
 
@@ -86,12 +115,38 @@ export const createGroup = asyncHandler(async (req, res) => {
 export const updateGroup = asyncHandler(async (req, res) => {
   const existing = await assertTenantDoc(Group, req.params.id, req)
   assertTeacherGroupAccess(req, existing)
-  const { studentIds: _studentIds, ...patch } = normalizeGroupLessonFields(req.body)
+  const { studentIds: _studentIds, confirmConflicts, ...patch } = normalizeGroupLessonFields(req.body)
   if (req.user.type === USER_TYPES.TEACHER) {
     delete patch.teacherId
   } else if (patch.teacherId !== undefined) {
     await assertValidTeacherId(req, patch.teacherId)
   }
+
+  if (patch.roomId !== undefined) {
+    if (patch.roomId) {
+      await assertRoomAssignable(patch.roomId, req.user.orgId)
+    } else {
+      patch.roomId = null
+    }
+  }
+
+  const nextRoomId = patch.roomId !== undefined ? patch.roomId : existing.roomId
+  const nextTeacherId = patch.teacherId !== undefined ? patch.teacherId : existing.teacherId
+  const nextWeekdays = patch.lessonWeekdays !== undefined ? patch.lessonWeekdays : existing.lessonWeekdays
+  const nextStart = patch.lessonStartTime !== undefined ? patch.lessonStartTime : existing.lessonStartTime
+  const nextEnd = patch.lessonEndTime !== undefined ? patch.lessonEndTime : existing.lessonEndTime
+
+  const conflicts = await findGroupScheduleConflicts({
+    orgId: req.user.orgId,
+    groupId: existing._id,
+    roomId: nextRoomId ?? null,
+    teacherId: nextTeacherId ?? null,
+    lessonWeekdays: nextWeekdays ?? [],
+    lessonStartTime: nextStart,
+    lessonEndTime: nextEnd,
+  })
+  assertNoConflicts(conflicts, confirmConflicts === true)
+
   const group = await Group.findByIdAndUpdate(req.params.id, { $set: patch }, { new: true, runValidators: true })
 
   if (patch.monthlyFee !== undefined) {

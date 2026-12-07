@@ -3,7 +3,8 @@ import { getPlatformUserModel } from "../models/platform/PlatformUser.js"
 import { getOrganizationModel } from "../models/platform/Organization.js"
 import { User } from "../models/User.js"
 import { hashPassword } from "../utils/password.js"
-import { esc, card } from "./telegram.service.js"
+import { esc } from "./telegram.service.js"
+import { DEFAULT_LANG, copy } from "../bot/telegram-copy.js"
 
 const CLAIM_CODE_RE = /^\d{6}$/
 
@@ -11,15 +12,12 @@ const CLAIM_CODE_RE = /^\d{6}$/
  * Org owner enters a 6-digit confirmation code in the bot and receives login +
  * password for their tenant.
  */
-export async function redeemOwnerClaim(chatId, rawCode) {
+export async function redeemOwnerClaim(chatId, rawCode, lang = DEFAULT_LANG) {
   const code = String(rawCode ?? "").replace(/\D/g, "")
   if (!CLAIM_CODE_RE.test(code)) {
     return {
       ok: false,
-      message: card("❌ <b>Noto'g'ri kod</b>", [
-        "",
-        "Bu 6 xonali kodga o'xshamaydi. Platforma bergan kodni yuboring (masalan: <code>048213</code>).",
-      ]),
+      message: copy.ownerBadFormat(lang),
     }
   }
 
@@ -28,13 +26,13 @@ export async function redeemOwnerClaim(chatId, rawCode) {
   if (!claim) {
     return {
       ok: false,
-      message: "❌ Bunday kod topilmadi yoki allaqachon ishlatilgan. Platforma administratoriga murojaat qiling.",
+      message: copy.ownerNotFound(lang),
     }
   }
   if (new Date(claim.expiresAt).getTime() < Date.now()) {
     return {
       ok: false,
-      message: "⌛ Bu kodning muddati tugagan. Platformadan yangi kod so'rang.",
+      message: copy.ownerExpired(lang),
     }
   }
 
@@ -47,7 +45,7 @@ export async function redeemOwnerClaim(chatId, rawCode) {
   if (!owner || owner.role !== "owner") {
     return {
       ok: false,
-      message: "❌ Tashkilot egasi topilmadi. Platforma administratoriga murojaat qiling.",
+      message: copy.ownerMissing(lang),
     }
   }
 
@@ -84,18 +82,15 @@ export async function redeemOwnerClaim(chatId, rawCode) {
   }
 
   const loginLabel = login
-  const orgLabel = org ? `${org.name} (${org.subdomain}.learnix)` : "tashkilotingiz"
+  const orgLabel = org ? `${org.name} (${org.subdomain}.learnix)` : copy.ownerOrgFallback(lang)
 
   return {
     ok: true,
-    message: card("🔑 <b>Tashkilot kirish ma'lumotlari</b>", [
-      "",
-      `🏢 ${esc(orgLabel)}`,
-      `👤 ${esc(owner.name)}`,
-      `Login: <code>${esc(loginLabel)}</code>`,
-      `Parol: <code>${esc(password)}</code>`,
-      "",
-      "Saytga shu login va parol bilan kiring. Parolni hech kimga bermang.",
-    ]),
+    message: copy.ownerCredentials(lang, {
+      orgHtml: esc(orgLabel),
+      nameHtml: esc(owner.name),
+      loginHtml: esc(loginLabel),
+      passwordHtml: esc(password),
+    }),
   }
 }

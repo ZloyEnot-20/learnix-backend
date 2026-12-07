@@ -20,6 +20,10 @@ const organizationSchema = new Schema(
       entryTestAutocomplete: { type: Boolean, default: false },
       /** When true, repeated app exits fail the homework session (strict anti-cheat). */
       failHomeworkOnAppExit: { type: Boolean, default: true },
+      /** Day of month when invoices are due (1–28). */
+      billingDueDay: { type: Number, default: 5, min: 1, max: 28 },
+      /** When true, mid-month join/leave prorates invoice by scheduled lessons. */
+      prorateInvoices: { type: Boolean, default: false },
     },
   },
   { timestamps: true, _id: false },

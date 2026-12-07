@@ -9,9 +9,18 @@ const paymentSchema = new mongoose.Schema(
     groupId: { type: String, ref: "Group", required: true },
     amount: { type: Number, required: true, min: 0 },
     paidAmount: { type: Number, min: 0, default: 0 },
+    /** YYYY-MM billing period */
+    periodMonth: { type: String, index: true },
     periodLabel: { type: String, required: true },
     dueDate: { type: Date, required: true },
     paidDate: { type: Date },
+    /** Last payment method used when collecting money */
+    method: {
+      type: String,
+      enum: ["cash", "card", "transfer"],
+      default: undefined,
+    },
+    discountAmount: { type: Number, min: 0, default: 0 },
     status: {
       type: String,
       enum: ["pending", "partial", "paid", "overdue"],

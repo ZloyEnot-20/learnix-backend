@@ -9,6 +9,14 @@ export const renameStage = asyncHandler(async (req, res) => {
   res.json(await leadService.renameStage(req, req.params.id, req.body))
 })
 
+export const createStage = asyncHandler(async (req, res) => {
+  res.status(201).json(await leadService.createStage(req, req.body))
+})
+
+export const deleteStage = asyncHandler(async (req, res) => {
+  res.json(await leadService.deleteStage(req, req.params.id))
+})
+
 export const meta = asyncHandler(async (_req, res) => {
   res.json(leadService.leadMeta())
 })

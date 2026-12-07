@@ -20,6 +20,8 @@ const groupSchema = new mongoose.Schema(
     /** HH:mm (24h), local org timezone assumed client-side */
     lessonStartTime: { type: String, trim: true },
     lessonEndTime: { type: String, trim: true },
+    /** Optional classroom (LX-37). */
+    roomId: { type: String, ref: "Room", default: null },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: false },

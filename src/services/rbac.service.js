@@ -34,22 +34,48 @@ export async function ensureOrgPresetRoles(orgId) {
   return result
 }
 
+/** Map non-RBAC staff permission modules onto RBAC modules. */
+const LEGACY_MODULE_ALIAS = {
+  control_works: "homework",
+  entry_tests: "leads",
+  bot: "settings",
+  notifications: "students",
+  audit: "staff",
+}
+
+function resolveLegacyModule(rawModule) {
+  return LEGACY_MODULE_ALIAS[rawModule] ?? rawModule
+}
+
+/** Map legacy staff view_all / manage grants onto RBAC permission strings. */
+export function applyLegacyPermissionGrants(basePermissions, legacyList) {
+  const out = Array.isArray(basePermissions) ? [...basePermissions] : []
+  const legacy = normalizePermissions(legacyList)
+  for (const p of legacy) {
+    if (p.endsWith(".view_all")) {
+      const module = resolveLegacyModule(p.replace(".view_all", ""))
+      const allPerm = `${module}.view`
+      if (!out.includes(allPerm)) out.push(allPerm)
+      continue
+    }
+    if (p.endsWith(".manage")) {
+      const module = resolveLegacyModule(p.replace(".manage", ""))
+      for (const action of ["view", "create", "update", "delete"]) {
+        const key = `${module}.${action}`
+        if (!out.includes(key)) out.push(key)
+      }
+    }
+  }
+  return out
+}
+
 function legacyPermissionsForType(user) {
   if (!user) return []
   if (user.type === USER_TYPES.SUPER_ADMIN || user.type === USER_TYPES.ADMIN) {
-    return PRESET_ROLES.owner.permissions
+    return applyLegacyPermissionGrants(PRESET_ROLES.owner.permissions, user.permissions)
   }
   if (user.type === USER_TYPES.TEACHER) {
-    const base = [...PRESET_ROLES.teacher.permissions]
-    const legacy = normalizePermissions(user.permissions)
-    for (const p of legacy) {
-      if (p.endsWith(".view_all")) {
-        const module = p.replace(".view_all", "")
-        const allPerm = `${module}.view`
-        if (!base.includes(allPerm)) base.push(allPerm)
-      }
-    }
-    return base
+    return applyLegacyPermissionGrants(PRESET_ROLES.teacher.permissions, user.permissions)
   }
   return []
 }
@@ -78,20 +104,22 @@ export async function resolveUserAccess(user) {
       ? user.teaches
       : user.type === USER_TYPES.TEACHER || role?.teachesDefault === true
 
+  const legacyPermissions = normalizePermissions(user.permissions)
+
   if (!role) {
     return {
       role: null,
       teaches,
       permissions: legacyPermissionsForType(user),
-      legacyPermissions: normalizePermissions(user.permissions),
+      legacyPermissions,
     }
   }
 
   return {
     role: { id: role._id, key: role.key, name: role.name },
     teaches,
-    permissions: Array.isArray(role.permissions) ? role.permissions : [],
-    legacyPermissions: normalizePermissions(user.permissions),
+    permissions: applyLegacyPermissionGrants(role.permissions, legacyPermissions),
+    legacyPermissions,
   }
 }
 

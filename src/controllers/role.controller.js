@@ -107,8 +107,12 @@ export const assignUserRole = asyncHandler(async (req, res) => {
 
   const prevRoleId = user.roleId
   user.roleId = role._id
+  // Keep account type aligned with the role (teacher vs admin staff).
+  if (user.type !== USER_TYPES.SUPER_ADMIN) {
+    user.type = role.teachesDefault || role.key === "teacher" ? USER_TYPES.TEACHER : USER_TYPES.ADMIN
+  }
   if (typeof teaches === "boolean") user.teaches = teaches
-  else if (role.teachesDefault) user.teaches = true
+  else user.teaches = role.teachesDefault === true || role.key === "teacher"
   await user.save()
 
   await recordAudit({
@@ -122,10 +126,12 @@ export const assignUserRole = asyncHandler(async (req, res) => {
   })
 
   const access = await resolveUserAccess(user)
+  const safe = user.toSafeJSON()
   res.json({
-    ...user.toSafeJSON(),
+    ...safe,
     role: access.role,
     teaches: access.teaches,
     permissions: access.permissions,
+    legacyPermissions: access.legacyPermissions,
   })
 })

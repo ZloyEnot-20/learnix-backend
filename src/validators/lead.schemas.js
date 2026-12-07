@@ -61,6 +61,11 @@ export const commentLeadSchema = {
   }),
 }
 
+const stageColor = z
+  .string()
+  .regex(/^#[0-9A-Fa-f]{6}$/, "Invalid hex color")
+  .optional()
+
 export const renameStageSchema = {
   params: z.object({ id: z.string().min(1) }),
   body: z.object({
@@ -68,5 +73,23 @@ export const renameStageSchema = {
     nameRu: z.string().min(1).max(80).optional(),
     nameEn: z.string().min(1).max(80).optional(),
     sortOrder: z.number().int().optional(),
+    color: stageColor,
+    columnColor: stageColor,
   }),
+}
+
+export const createStageSchema = {
+  body: z
+    .object({
+      nameUz: z.string().min(1).max(80).optional(),
+      nameRu: z.string().min(1).max(80).optional(),
+      nameEn: z.string().min(1).max(80).optional(),
+      name: z.string().min(1).max(80).optional(),
+      sortOrder: z.number().int().optional(),
+      color: stageColor,
+      columnColor: stageColor,
+    })
+    .refine((v) => Boolean(v.name || v.nameUz || v.nameRu || v.nameEn), {
+      message: "Stage name is required",
+    }),
 }

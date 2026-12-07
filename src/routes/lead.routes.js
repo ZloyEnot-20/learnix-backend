@@ -6,6 +6,7 @@ import { validate } from "../middleware/validate.js"
 import {
   commentLeadSchema,
   createLeadSchema,
+  createStageSchema,
   idParamSchema,
   moveLeadSchema,
   renameStageSchema,
@@ -18,11 +19,23 @@ router.use(...protect, isStaff)
 router.get("/meta", requirePermission("leads", "view", { needScope: "own" }), ctrl.meta)
 router.get("/assignees", requirePermission("leads", "view", { needScope: "own" }), ctrl.listAssignees)
 router.get("/stages", requirePermission("leads", "view", { needScope: "own" }), ctrl.listStages)
+router.post(
+  "/stages",
+  requirePermission("leads", "update"),
+  validate(createStageSchema),
+  ctrl.createStage,
+)
 router.patch(
   "/stages/:id",
   requirePermission("leads", "update"),
   validate(renameStageSchema),
   ctrl.renameStage,
+)
+router.delete(
+  "/stages/:id",
+  requirePermission("leads", "update"),
+  validate(idParamSchema),
+  ctrl.deleteStage,
 )
 
 router.get("/", requirePermission("leads", "view", { needScope: "own" }), ctrl.listLeads)

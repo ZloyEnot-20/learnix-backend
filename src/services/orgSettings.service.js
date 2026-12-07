@@ -6,10 +6,13 @@ async function ensurePlatformDb() {
 }
 
 export function formatOrgSettings(org) {
+  const dueDay = Number(org?.settings?.billingDueDay)
   return {
     allowScreenshots: org?.settings?.allowScreenshots === true,
     entryTestAutocomplete: org?.settings?.entryTestAutocomplete === true,
     failHomeworkOnAppExit: org?.settings?.failHomeworkOnAppExit !== false,
+    billingDueDay: Number.isFinite(dueDay) && dueDay >= 1 && dueDay <= 28 ? dueDay : 5,
+    prorateInvoices: org?.settings?.prorateInvoices === true,
   }
 }
 
@@ -19,6 +22,8 @@ export async function getOrgSettings(orgId) {
       allowScreenshots: false,
       entryTestAutocomplete: false,
       failHomeworkOnAppExit: true,
+      billingDueDay: 5,
+      prorateInvoices: false,
     }
   }
 

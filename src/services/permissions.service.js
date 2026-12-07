@@ -7,6 +7,17 @@ export function normalizePermissions(list) {
   return [...new Set(list.filter((p) => typeof p === "string" && allowed.has(p)))]
 }
 
+/** Returns keys that are not in the staff permission catalog. */
+export function unknownPermissions(list) {
+  if (!Array.isArray(list)) return []
+  const allowed = new Set(STAFF_PERMISSION_VALUES)
+  return [
+    ...new Set(
+      list.filter((p) => typeof p === "string" && p.length > 0 && !allowed.has(p)),
+    ),
+  ]
+}
+
 export function userPermissions(user) {
   return normalizePermissions(user?.permissions)
 }
