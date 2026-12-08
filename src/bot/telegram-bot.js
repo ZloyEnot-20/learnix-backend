@@ -45,27 +45,17 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import path from "node:path"
 import {
   DEFAULT_LANG,
-  applyCancelKeyboard,
-  applyConfirmKeyboard,
-  applyPhoneKeyboard,
-  applySkipKeyboard,
   botCommands,
   btn,
   copy,
   languageKeyboard,
   matchBtn,
   matchLangChoice,
+  matchLegacyApplyBtn,
   resolveLang,
   resolveMenuCommand,
   statusLine,
 } from "./telegram-copy.js"
-import {
-  createLeadFromBot,
-  matchSubjectByInterest,
-  normalizeLeadPhone,
-  resolveDefaultApplyOrg,
-  resolveOrgForBotApply,
-} from "../services/botLead.service.js"
 
 const TOKEN = env.telegram.botToken
 
@@ -83,42 +73,6 @@ const ROLE_ORG = "organization"
 const pendingRole = new Map() // chatId -> "student" | "parent" | "organization"
 /** After /start without pref or /til — next language button continues the flow. */
 const awaitingLang = new Map() // chatId -> "start" | "change"
-/** Interest application wizard: chatId -> draft state. */
-const pendingApply = new Map()
-/** Deep-link org hint from /start apply_<token> until the user opens the form. */
-const applyOrgHint = new Map() // chatId -> { orgId, orgName }
-
-const APPLY_STEPS = Object.freeze({
-  ORG: "org",
-  NAME: "name",
-  PHONE: "phone",
-  PARENT_NAME: "parentName",
-  PARENT_PHONE: "parentPhone",
-  INTEREST: "interest",
-  NOTES: "notes",
-  CONFIRM: "confirm",
-})
-
-function clearApply(chatId) {
-  pendingApply.delete(String(chatId))
-}
-
-function parseStartPayload(text) {
-  const parts = String(text ?? "")
-    .trim()
-    .split(/\s+/)
-  return parts[1] || ""
-}
-
-function parseApplyToken(payload) {
-  const raw = String(payload ?? "").trim()
-  if (!raw) return null
-  const lower = raw.toLowerCase()
-  if (lower.startsWith("apply_")) return raw.slice(6)
-  if (lower.startsWith("apply-")) return raw.slice(6)
-  if (lower === "apply") return ""
-  return null
-}
 
 // Muvaffaqiyatsiz ulanish urinishlari uchun cheklov (kodlarni terib topishga qarshi).
 const MAX_ATTEMPTS = 5
@@ -168,245 +122,6 @@ async function sendWelcome(chatId, lang) {
     return
   }
   await send(chatId, copy.welcomeNew(lang), {}, lang)
-}
-
-async function sendApplyPrompt(chatId, lang, text, replyMarkup) {
-  return sendMessage(chatId, text, { reply_markup: replyMarkup }).catch((err) =>
-    console.error("[bot] sendMessage error:", err.message),
-  )
-}
-
-async function beginApplyFlow(chatId, lang, preferredOrg = null) {
-  pendingRole.delete(chatId)
-  const draft = {
-    step: APPLY_STEPS.ORG,
-    orgId: preferredOrg?.orgId || null,
-    orgName: preferredOrg?.orgName || "",
-    name: "",
-    phone: "",
-    parentName: "",
-    parentPhone: "",
-    interest: "",
-    notes: "",
-    subjectId: null,
-  }
-
-  if (!draft.orgId) {
-    const linked = await ParentLink.findOne({ chatId: String(chatId) }).select("orgId").lean()
-    if (linked?.orgId) {
-      const org = await resolveOrgForBotApply(linked.orgId)
-      if (org) {
-        draft.orgId = org._id
-        draft.orgName = org.name
-      }
-    }
-  }
-
-  if (!draft.orgId) {
-    const fallback = await resolveDefaultApplyOrg()
-    if (fallback) {
-      draft.orgId = fallback._id
-      draft.orgName = fallback.name
-    }
-  }
-
-  if (draft.orgId) {
-    draft.step = APPLY_STEPS.NAME
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(
-      chatId,
-      lang,
-      `${copy.applyOrgSet(lang, esc(draft.orgName))}\n\n${copy.applyAskName(lang)}`,
-      applyCancelKeyboard(lang),
-    )
-    return
-  }
-
-  pendingApply.set(String(chatId), draft)
-  await sendApplyPrompt(chatId, lang, copy.applyAskOrg(lang), applyCancelKeyboard(lang))
-}
-
-function buildApplySummary(lang, draft) {
-  return copy.applySummary(lang, {
-    orgNameHtml: esc(draft.orgName || "—"),
-    nameHtml: esc(draft.name || "—"),
-    phoneHtml: esc(draft.phone || "—"),
-    parentNameHtml: draft.parentName ? esc(draft.parentName) : "",
-    parentPhoneHtml: draft.parentPhone ? esc(draft.parentPhone) : "",
-    interestHtml: draft.interest ? esc(draft.interest) : "",
-    notesHtml: draft.notes ? esc(draft.notes) : "",
-  })
-}
-
-async function advanceApplyAfterOrg(chatId, lang, draft) {
-  draft.step = APPLY_STEPS.NAME
-  pendingApply.set(String(chatId), draft)
-  await sendApplyPrompt(
-    chatId,
-    lang,
-    `${copy.applyOrgSet(lang, esc(draft.orgName))}\n\n${copy.applyAskName(lang)}`,
-    applyCancelKeyboard(lang),
-  )
-}
-
-async function handleApplyContact(chatId, lang, phone, draft) {
-  const normalized = normalizeLeadPhone(phone)
-  if (!normalized) {
-    await sendApplyPrompt(chatId, lang, copy.applyBadPhone(lang), applyPhoneKeyboard(lang))
-    return
-  }
-  draft.phone = normalized
-  draft.step = APPLY_STEPS.PARENT_NAME
-  pendingApply.set(String(chatId), draft)
-  await sendApplyPrompt(chatId, lang, copy.applyAskParentName(lang), applySkipKeyboard(lang))
-}
-
-async function submitApplyDraft(chatId, lang, draft, telegramMeta) {
-  try {
-    const subject =
-      draft.subjectId ||
-      (await matchSubjectByInterest(draft.orgId, draft.interest))?._id ||
-      null
-    await createLeadFromBot({
-      orgId: draft.orgId,
-      name: draft.name,
-      phone: draft.phone,
-      parentName: draft.parentName,
-      parentPhone: draft.parentPhone,
-      subjectId: subject,
-      interest: draft.interest,
-      notes: draft.notes,
-      telegram: telegramMeta,
-    })
-    clearApply(chatId)
-    applyOrgHint.delete(String(chatId))
-    await send(chatId, copy.applySubmitted(lang, esc(draft.orgName)), {}, lang)
-  } catch (err) {
-    console.error("[bot] createLeadFromBot error:", err.message)
-    await sendApplyPrompt(chatId, lang, copy.applyError(lang), applyConfirmKeyboard(lang))
-  }
-}
-
-async function handleApplyMessage(chatId, lang, text, msg) {
-  const draft = pendingApply.get(String(chatId))
-  if (!draft) return false
-
-  if (matchBtn(text, "cancel")) {
-    clearApply(chatId)
-    await send(chatId, copy.applyCancelled(lang), {}, lang)
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.ORG) {
-    const org = await resolveOrgForBotApply(text)
-    if (!org) {
-      await sendApplyPrompt(chatId, lang, copy.applyOrgNotFound(lang), applyCancelKeyboard(lang))
-      return true
-    }
-    draft.orgId = org._id
-    draft.orgName = org.name
-    await advanceApplyAfterOrg(chatId, lang, draft)
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.NAME) {
-    const name = text.trim()
-    if (name.length < 2) {
-      await sendApplyPrompt(chatId, lang, copy.applyNeedName(lang), applyCancelKeyboard(lang))
-      return true
-    }
-    draft.name = name.slice(0, 120)
-    draft.step = APPLY_STEPS.PHONE
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, copy.applyAskPhone(lang), applyPhoneKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.PHONE) {
-    const normalized = normalizeLeadPhone(text)
-    if (!normalized) {
-      await sendApplyPrompt(chatId, lang, copy.applyBadPhone(lang), applyPhoneKeyboard(lang))
-      return true
-    }
-    draft.phone = normalized
-    draft.step = APPLY_STEPS.PARENT_NAME
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, copy.applyAskParentName(lang), applySkipKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.PARENT_NAME) {
-    if (!matchBtn(text, "skip")) {
-      draft.parentName = text.trim().slice(0, 120)
-    } else {
-      draft.parentName = ""
-    }
-    draft.step = APPLY_STEPS.PARENT_PHONE
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, copy.applyAskParentPhone(lang), applySkipKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.PARENT_PHONE) {
-    if (!matchBtn(text, "skip")) {
-      const normalized = normalizeLeadPhone(text)
-      if (!normalized) {
-        await sendApplyPrompt(chatId, lang, copy.applyBadPhone(lang), applySkipKeyboard(lang))
-        return true
-      }
-      draft.parentPhone = normalized
-    } else {
-      draft.parentPhone = ""
-    }
-    draft.step = APPLY_STEPS.INTEREST
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, copy.applyAskInterest(lang), applySkipKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.INTEREST) {
-    if (!matchBtn(text, "skip")) {
-      draft.interest = text.trim().slice(0, 200)
-      const matched = await matchSubjectByInterest(draft.orgId, draft.interest)
-      draft.subjectId = matched?._id || null
-    } else {
-      draft.interest = ""
-      draft.subjectId = null
-    }
-    draft.step = APPLY_STEPS.NOTES
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, copy.applyAskNotes(lang), applySkipKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.NOTES) {
-    if (!matchBtn(text, "skip")) {
-      draft.notes = text.trim().slice(0, 1000)
-    } else {
-      draft.notes = ""
-    }
-    draft.step = APPLY_STEPS.CONFIRM
-    pendingApply.set(String(chatId), draft)
-    await sendApplyPrompt(chatId, lang, buildApplySummary(lang, draft), applyConfirmKeyboard(lang))
-    return true
-  }
-
-  if (draft.step === APPLY_STEPS.CONFIRM) {
-    if (!matchBtn(text, "confirm")) {
-      await sendApplyPrompt(chatId, lang, buildApplySummary(lang, draft), applyConfirmKeyboard(lang))
-      return true
-    }
-    const parentName =
-      [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || undefined
-    await submitApplyDraft(chatId, lang, draft, {
-      chatId: String(chatId),
-      username: msg.from?.username,
-      parentDisplayName: parentName,
-    })
-    return true
-  }
-
-  return true
 }
 
 // ─── Cheklov (rate limiting) ──────────────────────────────────────────────────
@@ -562,17 +277,12 @@ async function handleMessage(msg) {
   const chatId = String(msg.chat.id)
   let lang = await resolveChatLang(chatId, msg.from?.language_code)
 
-  // Telefon ulashish: ariza oqimida yoki ParentLink uchun.
+  // Telefon ulashish: ParentLink uchun.
   if (msg.contact) {
     if (msg.contact.user_id && String(msg.contact.user_id) !== String(msg.from?.id)) {
       return void send(chatId, copy.contactNotOwn(lang), {}, lang)
     }
     const phone = msg.contact.phone_number
-    const draft = pendingApply.get(String(chatId))
-    if (draft?.step === APPLY_STEPS.PHONE) {
-      await handleApplyContact(chatId, lang, phone, draft)
-      return
-    }
     const res = await ParentLink.updateMany({ chatId }, { phone })
     if (!res.matchedCount) {
       return void send(chatId, copy.contactNeedLink(lang), {}, lang)
@@ -593,12 +303,6 @@ async function handleMessage(msg) {
     await send(chatId, copy.languageSet(lang), {}, lang)
     if (reason === "start") {
       pendingRole.delete(chatId)
-      const hint = applyOrgHint.get(String(chatId))
-      if (hint?.autoStart) {
-        applyOrgHint.set(String(chatId), { orgId: hint.orgId, orgName: hint.orgName })
-        await beginApplyFlow(chatId, lang, hint)
-        return
-      }
       await sendWelcome(chatId, lang)
     }
     return
@@ -618,32 +322,9 @@ async function handleMessage(msg) {
 
     if (cmd === "/start") {
       pendingRole.delete(chatId)
-      clearApply(chatId)
-      const payload = parseStartPayload(text)
-      const applyToken = parseApplyToken(payload)
-      if (applyToken !== null) {
-        let preferred = null
-        if (applyToken) {
-          const org = await resolveOrgForBotApply(applyToken)
-          if (org) preferred = { orgId: org._id, orgName: org.name, autoStart: true }
-        } else {
-          preferred = { autoStart: true }
-        }
-        if (preferred) applyOrgHint.set(String(chatId), preferred)
-      }
-
       const saved = await getSavedLang(chatId)
       if (!saved) {
         await promptLanguage(chatId, "start")
-        return
-      }
-      const hint = applyOrgHint.get(String(chatId))
-      if (hint?.autoStart) {
-        applyOrgHint.set(String(chatId), {
-          orgId: hint.orgId,
-          orgName: hint.orgName,
-        })
-        await beginApplyFlow(chatId, lang, hint.orgId ? hint : null)
         return
       }
       await sendWelcome(chatId, lang)
@@ -693,15 +374,9 @@ async function handleMessage(msg) {
     return void send(chatId, copy.unknownCommand(lang), {}, lang)
   }
 
-  // ─── O'qishga ariza (lead) ────────────────────────────────────────────────
-  if (matchBtn(text, "apply")) {
-    const hint = applyOrgHint.get(String(chatId))
-    await beginApplyFlow(chatId, lang, hint?.orgId ? hint : null)
-    return
-  }
-
-  if (pendingApply.has(String(chatId))) {
-    await handleApplyMessage(chatId, lang, text, msg)
+  // Old reply keyboards may still show the removed apply button.
+  if (matchLegacyApplyBtn(text)) {
+    await send(chatId, copy.applyDisabled(lang), {}, lang)
     return
   }
 

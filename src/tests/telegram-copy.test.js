@@ -149,26 +149,13 @@ describe("telegram-copy help and commands", () => {
   })
 })
 
-describe("telegram-copy apply / interest lead", () => {
-  it("exposes apply button on role keyboard", () => {
-    assert.equal(matchBtn(btn("apply", "uz"), "apply"), true)
-    assert.equal(matchBtn(btn("apply", "ru"), "apply"), true)
-    assert.match(copy.welcomeNew("ru"), /Заявка на обучение/)
-    assert.match(copy.welcomeNew("uz"), /O'qishga ariza/)
-  })
-
-  it("builds bilingual apply summary", () => {
-    const ru = copy.applySummary("ru", {
-      orgNameHtml: "Demo",
-      nameHtml: "Ali",
-      phoneHtml: "+998901112233",
-      parentNameHtml: "",
-      parentPhoneHtml: "",
-      interestHtml: "English",
-      notesHtml: "",
-    })
-    assert.match(ru, /Проверьте заявку/)
-    assert.match(ru, /Ali/)
-    assert.match(ru, /English/)
+describe("telegram-copy welcome without apply", () => {
+  it("welcomeNew lists roles without application CTA", () => {
+    const ru = copy.welcomeNew("ru")
+    const uz = copy.welcomeNew("uz")
+    assert.match(ru, /Я ученик/)
+    assert.match(uz, /Men o'quvchiman/)
+    assert.ok(!/Заявка на обучение|O'qishga ariza|оставьте заявку|ariza qoldirasiz/i.test(ru))
+    assert.ok(!/Заявка на обучение|O'qishga ariza|оставьте заявку|ariza qoldirasiz/i.test(uz))
   })
 })
