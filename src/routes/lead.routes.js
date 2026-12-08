@@ -4,7 +4,9 @@ import { protect } from "../middleware/protect.js"
 import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import {
+  cancelFollowUpSchema,
   commentLeadSchema,
+  createFollowUpSchema,
   createLeadSchema,
   createStageSchema,
   idParamSchema,
@@ -38,6 +40,7 @@ router.delete(
   ctrl.deleteStage,
 )
 
+router.get("/board", requirePermission("leads", "view", { needScope: "own" }), ctrl.listBoard)
 router.get("/", requirePermission("leads", "view", { needScope: "own" }), ctrl.listLeads)
 router.post("/", requirePermission("leads", "create"), validate(createLeadSchema), ctrl.createLead)
 router.get("/:id", requirePermission("leads", "view", { needScope: "own" }), validate(idParamSchema), ctrl.getLead)
@@ -54,10 +57,28 @@ router.post(
   ctrl.moveLead,
 )
 router.post(
+  "/:id/assign-to-me",
+  requirePermission("leads", "update"),
+  validate(idParamSchema),
+  ctrl.assignLeadToMe,
+)
+router.post(
   "/:id/comments",
   requirePermission("leads", "update"),
   validate(commentLeadSchema),
   ctrl.addComment,
+)
+router.post(
+  "/:id/follow-ups",
+  requirePermission("leads", "update"),
+  validate(createFollowUpSchema),
+  ctrl.addFollowUp,
+)
+router.post(
+  "/:id/follow-ups/:followUpId/cancel",
+  requirePermission("leads", "update"),
+  validate(cancelFollowUpSchema),
+  ctrl.cancelFollowUp,
 )
 router.delete(
   "/:id",

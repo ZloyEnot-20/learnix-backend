@@ -30,7 +30,6 @@ const updateBody = {
   }),
 }
 
-router.get("/meta", ctrl.subjectsMeta)
 router.get("/", ctrl.listSubjects)
 router.post("/", isAdmin, validate(createBody), ctrl.createSubject)
 router.patch("/:id", isAdmin, validate(updateBody), ctrl.updateSubject)

@@ -9,6 +9,7 @@ import {
   sendBroadcast,
   listBroadcastHistory,
   listAdminAlerts,
+  shouldListLeadOnlyAlerts,
   markAlertRead,
   markAllAlertsRead,
 } from "../services/admin.service.js"
@@ -56,7 +57,9 @@ export const broadcastHistory = asyncHandler(async (req, res) => {
 })
 
 export const alerts = asyncHandler(async (req, res) => {
-  const rows = await listAdminAlerts(tenantFilter(req), req.user.id)
+  const rows = await listAdminAlerts(tenantFilter(req), req.user.id, {
+    leadOnly: shouldListLeadOnlyAlerts(req.user),
+  })
   res.json(rows)
 })
 

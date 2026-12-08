@@ -8,6 +8,7 @@ import {
   updatePaymentSchema,
   recordPaymentSchema,
   idParamSchema,
+  groupSummariesQuerySchema,
 } from "../validators/schemas.js"
 import * as invoiceCtrl from "../controllers/invoice.controller.js"
 import { isAdmin } from "../middleware/authorize.js"
@@ -19,6 +20,11 @@ router.get("/", requirePermission("payments", "view", { needScope: "own" }), ctr
 router.post("/", requirePermission("payments", "create"), validate(createPaymentSchema), ctrl.createPayment)
 router.post("/generate-month", isAdmin, invoiceCtrl.generateInvoices)
 router.post("/refresh-overdue", isAdmin, invoiceCtrl.refreshOverdue)
+router.get(
+  "/group-summaries",
+  validate(groupSummariesQuerySchema),
+  ctrl.groupFinanceSummaries,
+)
 router.get("/group/:id/summary", validate(idParamSchema), ctrl.groupFinanceSummary)
 router.patch("/:id", validate(updatePaymentSchema), ctrl.updatePayment)
 router.delete("/:id", validate(idParamSchema), ctrl.deletePayment)

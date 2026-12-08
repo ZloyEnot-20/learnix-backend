@@ -97,6 +97,30 @@ export async function pruneOrphanedScheduledLessons(group, { month } = {}) {
   }
 }
 
+/** Inclusive YYYY-MM walk from `fromMonth` through `toMonth`. */
+export function eachMonthInclusive(fromMonth, toMonth) {
+  const months = []
+  let [y, m] = fromMonth.split("-").map(Number)
+  const [endY, endM] = toMonth.split("-").map(Number)
+  if (!y || !m || !endY || !endM) return months
+  while (y < endY || (y === endY && m <= endM)) {
+    months.push(`${y}-${String(m).padStart(2, "0")}`)
+    m += 1
+    if (m > 12) {
+      m = 1
+      y += 1
+    }
+  }
+  return months
+}
+
+/** Shift YYYY-MM by `delta` months (local calendar). */
+export function shiftMonthValue(month, delta) {
+  const [y, m] = month.split("-").map(Number)
+  const d = new Date(y, m - 1 + delta, 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+}
+
 export async function syncScheduledLessons(group, month, req) {
   const weekdays = group.lessonWeekdays
   if (!weekdays?.length) return
@@ -112,22 +136,35 @@ export async function syncScheduledLessons(group, month, req) {
   }).select("date")
 
   const existingDates = new Set(existing.map((row) => formatDateOnly(row.date)))
+  const toCreate = []
 
   for (const date of scheduledDatesInMonth(year, m, weekdays)) {
     const key = formatDateOnly(date)
     if (existingDates.has(key)) continue
-    try {
-      await LessonSession.create(
-        withOrgId(req, {
-          groupId: group._id,
-          date,
-          fromSchedule: true,
-          attendance: buildAttendance(studentIds),
-        }),
-      )
-      existingDates.add(key)
-    } catch {
-      // duplicate from concurrent request — safe to ignore
-    }
+    toCreate.push(
+      withOrgId(req, {
+        groupId: group._id,
+        date,
+        fromSchedule: true,
+        attendance: buildAttendance(studentIds),
+      }),
+    )
+    existingDates.add(key)
+  }
+
+  if (toCreate.length === 0) return
+  try {
+    await LessonSession.insertMany(toCreate, { ordered: false })
+  } catch (err) {
+    // Concurrent inserts may hit the unique (groupId, date) index — safe to ignore.
+    if (err?.code !== 11000 && err?.name !== "MongoBulkWriteError") throw err
+  }
+}
+
+/** Prune + sync every month in an inclusive YYYY-MM window. */
+export async function syncScheduledLessonsRange(group, fromMonth, toMonth, req) {
+  for (const month of eachMonthInclusive(fromMonth, toMonth)) {
+    await pruneOrphanedScheduledLessons(group, { month })
+    await syncScheduledLessons(group, month, req)
   }
 }

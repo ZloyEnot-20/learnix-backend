@@ -64,7 +64,10 @@ export function applyLegacyPermissionGrants(basePermissions, legacyList) {
         const key = `${module}.${action}`
         if (!out.includes(key)) out.push(key)
       }
+      continue
     }
+    // Passthrough special staff grants (e.g. leads.reassign).
+    if (p === "leads.reassign" && !out.includes(p)) out.push(p)
   }
   return out
 }

@@ -35,6 +35,7 @@ router.patch(
   }),
   auth.updateMe,
 )
+router.post("/logout", authenticate, auth.logout)
 router.post("/guest", authLimiter, auth.guest)
 
 export default router

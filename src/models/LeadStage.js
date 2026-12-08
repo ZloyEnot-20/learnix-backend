@@ -4,11 +4,18 @@ import { uid } from "../utils/ids.js"
 /** Default accent colors keyed by built-in stage key. */
 export const DEFAULT_STAGE_COLORS = {
   new: "#94a3b8",
+  to_contact: "#6366f1",
   contacted: "#0ea5e9",
   trial: "#fbbf24",
   paid: "#10b981",
   lost: "#f43f5e",
 }
+
+/** Built-in stages that cannot be deleted. */
+export const PROTECTED_LEAD_STAGE_KEYS = ["new"]
+
+/** Stage key that unassigned "New" leads move into after claim. */
+export const LEAD_CLAIM_STAGE_KEY = "to_contact"
 
 /** Default opaque column background. */
 export const DEFAULT_COLUMN_COLOR = "#f3f4f6"
@@ -88,6 +95,16 @@ export const DEFAULT_LEAD_STAGES = [
     nameEn: "New",
     sortOrder: 10,
     color: DEFAULT_STAGE_COLORS.new,
+    isWon: false,
+    isLost: false,
+  },
+  {
+    key: "to_contact",
+    nameUz: "Bog'lanish kerak",
+    nameRu: "Нужно связаться",
+    nameEn: "Need to contact",
+    sortOrder: 15,
+    color: DEFAULT_STAGE_COLORS.to_contact,
     isWon: false,
     isLost: false,
   },

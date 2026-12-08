@@ -11,6 +11,7 @@
 import { env } from "../config/env.js"
 import { Notification } from "../models/Notification.js"
 import { ParentLink } from "../models/ParentLink.js"
+import { TelegramChatPref } from "../models/TelegramChatPref.js"
 import { User } from "../models/User.js"
 import { Submission } from "../models/Submission.js"
 import { Homework } from "../models/Homework.js"
@@ -316,6 +317,17 @@ async function deliverToChat(chatId, childName, note, lang = DEFAULT_LANG) {
  * Yangi bildirishnomani shu o'quvchini kuzatayotgan barcha ota-ona chatlariga
  * darhol yuboradi (notify() dan chaqiriladi).
  */
+async function langByChatIds(chatIds) {
+  const ids = [...new Set(chatIds.map(String))]
+  if (ids.length === 0) return new Map()
+  const prefs = await TelegramChatPref.find({ chatId: { $in: ids } }).select("chatId lang").lean()
+  return new Map(
+    prefs
+      .filter((p) => p.lang === "ru" || p.lang === "uz")
+      .map((p) => [String(p.chatId), p.lang]),
+  )
+}
+
 export async function deliverNotification(note) {
   if (!env.telegram.botToken || !note?.studentId) return
   if (!shouldDeliverTelegram(note)) return
@@ -326,13 +338,15 @@ export async function deliverNotification(note) {
   ])
   if (links.length === 0) return
 
+  const langs = await langByChatIds(links.map((l) => l.chatId))
   const childName = student?.name ?? copy.defaultChildName(DEFAULT_LANG)
   const notifiedAt = note.createdAt ?? new Date()
 
   await Promise.all(
     links.map(async (link) => {
       try {
-        await deliverToChat(link.chatId, childName, note, DEFAULT_LANG)
+        const lang = langs.get(String(link.chatId)) ?? DEFAULT_LANG
+        await deliverToChat(link.chatId, childName, note, lang)
         await ParentLink.updateOne({ _id: link._id }, { lastNotifiedAt: notifiedAt })
       } catch (err) {
         console.error(`[tg] deliver ${note._id} to ${link.chatId}:`, err.message)
@@ -351,6 +365,7 @@ export async function reconcilePending(limitPerLink = 20) {
   reconcileRunning = true
   try {
     const links = await ParentLink.find({}).lean()
+    const langs = await langByChatIds(links.map((l) => l.chatId))
     for (const link of links) {
       const notes = await Notification.find({
         studentId: link.studentId,
@@ -364,7 +379,8 @@ export async function reconcilePending(limitPerLink = 20) {
       if (notes.length === 0) continue
 
       const student = await User.findById(link.studentId).select("name").lean()
-      const childName = student?.name ?? copy.defaultChildName(DEFAULT_LANG)
+      const lang = langs.get(String(link.chatId)) ?? DEFAULT_LANG
+      const childName = student?.name ?? copy.defaultChildName(lang)
 
       for (const note of notes) {
         if (!shouldDeliverTelegram(note)) {
@@ -376,7 +392,7 @@ export async function reconcilePending(limitPerLink = 20) {
           continue
         }
         try {
-          await deliverToChat(link.chatId, childName, note, DEFAULT_LANG)
+          await deliverToChat(link.chatId, childName, note, lang)
           await ParentLink.updateOne({ _id: link._id }, { lastNotifiedAt: note.createdAt })
         } catch (err) {
           console.error(`[tg] reconcile ${note._id} to ${link.chatId}:`, err.message)

@@ -10,6 +10,7 @@ import {
   registerTelegramWebhook,
 } from "./services/telegram-webhook.service.js"
 import { startReconcileTimer } from "./services/telegram.service.js"
+import { registerBotCommands } from "./bot/telegram-bot.js"
 import { attachLiveLessonRealtime } from "./realtime/live-lesson.io.js"
 import { startBillingJob } from "./services/billing-job.service.js"
 
@@ -45,6 +46,9 @@ function start() {
       if (isTelegramWebhookConfigured()) {
         await registerTelegramWebhook().catch((err) =>
           console.error("[telegram] webhook registration failed:", err.message),
+        )
+        await registerBotCommands().catch((err) =>
+          console.warn("[telegram] setMyCommands failed:", err.message),
         )
         stopReconcile = startReconcileTimer()
         console.log("[telegram] webhook mode — updates via POST webhook, reconcile in backend")

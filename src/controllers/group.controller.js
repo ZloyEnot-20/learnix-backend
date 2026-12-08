@@ -1,5 +1,7 @@
 import { Group } from "../models/Group.js"
 import { User } from "../models/User.js"
+import { Payment } from "../models/Payment.js"
+import { LessonSession } from "../models/LessonSession.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import { addStudentToGroup, removeStudentFromGroup, isStudentActive } from "../services/student.service.js"
@@ -17,15 +19,23 @@ import { recordAudit } from "../services/audit.service.js"
 import {
   assertOrgGroup,
   assertTenantDoc,
+  tenantFilter,
   withOrgId,
 } from "../services/tenantScope.service.js"
 import { USER_TYPES } from "../constants/userTypes.js"
-import { pruneOrphanedScheduledLessons } from "../services/lesson-schedule.service.js"
-import { getEnglishSubjectId, ensureOrgDefaultSubjects } from "../services/subject.service.js"
+import {
+  formatDateOnly,
+  monthRange,
+  pruneOrphanedScheduledLessons,
+  shiftMonthValue,
+  syncScheduledLessonsRange,
+} from "../services/lesson-schedule.service.js"
+import { ensureOrgDefaultSubjects } from "../services/subject.service.js"
 import {
   assertNoConflicts,
   assertRoomAssignable,
   findGroupScheduleConflicts,
+  resolveRoomRef,
 } from "../services/schedule-conflict.service.js"
 
 export const listGroups = asyncHandler(async (req, res) => {
@@ -37,6 +47,64 @@ export const getGroup = asyncHandler(async (req, res) => {
   const group = await assertTenantDoc(Group, req.params.id, req)
   assertTeacherGroupAccess(req, group)
   res.json(await serializeGroupDoc(group))
+})
+
+function currentMonthValue() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+}
+
+async function serializeLessonForWorkspace(doc, group) {
+  const json = doc.toJSON()
+  json.date = formatDateOnly(doc.date)
+  const effectiveRoomId = doc.roomId || group?.roomId || null
+  json.roomId = doc.roomId ?? null
+  json.room = effectiveRoomId
+    ? await resolveRoomRef(effectiveRoomId, group?.orgId || doc.orgId)
+    : null
+  return json
+}
+
+/**
+ * One payload for the group detail board: payments + lessons for a month window.
+ * Syncs scheduled lesson docs once for the window (bulk), not on every calendar month click.
+ */
+export const getGroupWorkspace = asyncHandler(async (req, res) => {
+  const group = await assertOrgGroup(req.params.id, req)
+  const current = currentMonthValue()
+  let from = req.query.from || shiftMonthValue(current, -2)
+  let to = req.query.to || shiftMonthValue(current, 1)
+  if (from > to) {
+    const tmp = from
+    from = to
+    to = tmp
+  }
+
+  await syncScheduledLessonsRange(group, from, to, req)
+
+  const { from: rangeFrom } = monthRange(from)
+  const { to: rangeTo } = monthRange(to)
+  const scope = tenantFilter(req)
+
+  const [payments, lessonDocs] = await Promise.all([
+    Payment.find({ groupId: group._id, ...scope }).sort({ dueDate: -1 }),
+    LessonSession.find({
+      groupId: group._id,
+      ...scope,
+      date: { $gte: rangeFrom, $lte: rangeTo },
+    }).sort({ date: -1 }),
+  ])
+
+  const lessons = await Promise.all(
+    lessonDocs.map((lesson) => serializeLessonForWorkspace(lesson, group)),
+  )
+
+  res.json({
+    payments,
+    lessons,
+    from,
+    to,
+  })
 })
 
 function normalizeGroupLessonFields(body) {
@@ -65,8 +133,7 @@ export const createGroup = asyncHandler(async (req, res) => {
     ...body
   } = normalizeGroupLessonFields(req.body)
   if (req.user.orgId) await ensureOrgDefaultSubjects(req.user.orgId)
-  const subjectId =
-    body.subjectId || (req.user.orgId ? await getEnglishSubjectId(req.user.orgId) : undefined)
+  const subjectId = body.subjectId || undefined
 
   let roomId = body.roomId === undefined ? undefined : body.roomId || null
   if (roomId) {

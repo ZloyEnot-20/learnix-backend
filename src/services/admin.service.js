@@ -7,9 +7,26 @@ import { Payment } from "../models/Payment.js"
 import { StudentActivity } from "../models/StudentActivity.js"
 import { AdminBroadcast } from "../models/AdminBroadcast.js"
 import { AdminAlertRead } from "../models/AdminAlertRead.js"
+import { Lead } from "../models/Lead.js"
 import { ACTIVE_STUDENT_FILTER } from "./student.service.js"
 import { notifyMany } from "./notification.service.js"
-import { USER_TYPES } from "../constants/userTypes.js"
+import { isAdminType, USER_TYPES } from "../constants/userTypes.js"
+import { hasRbacPermission } from "./rbac.service.js"
+
+const LEAD_ALERT_TYPES = new Set(["lead_new", "lead_followup"])
+
+/** Staff with full admin type see all alerts; leads-only viewers get lead alerts. */
+export function shouldListLeadOnlyAlerts(user) {
+  if (!user) return true
+  if (isAdminType(user.type)) return false
+  return hasRbacPermission(user.rbacPermissions, "leads", "view", { needScope: "own" })
+}
+
+export function canAccessAdminAlerts(user) {
+  if (!user) return false
+  if (isAdminType(user.type)) return true
+  return hasRbacPermission(user.rbacPermissions, "leads", "view", { needScope: "own" })
+}
 
 const ONLINE_THRESHOLD_MS = 15 * 60 * 1000
 const REVIEW_DELAY_MS = 48 * 60 * 60 * 1000
@@ -19,6 +36,30 @@ function startOfToday() {
   const d = new Date()
   d.setHours(0, 0, 0, 0)
   return d
+}
+
+/** Recent login that has not been ended by an explicit logout. */
+function onlineByLoginFilter(onlineSince) {
+  return {
+    lastLoginAt: { $gte: onlineSince },
+    $or: [
+      { lastLogoutAt: { $exists: false } },
+      { lastLogoutAt: null },
+      { $expr: { $lt: ["$lastLogoutAt", "$lastLoginAt"] } },
+    ],
+  }
+}
+
+function isOnlineFromLogin(lastLoginAt, lastLogoutAt, onlineSince) {
+  if (!lastLoginAt || lastLoginAt < onlineSince) return false
+  if (lastLogoutAt && lastLogoutAt >= lastLoginAt) return false
+  return true
+}
+
+function laterDate(a, b) {
+  if (!a) return b ?? null
+  if (!b) return a
+  return a > b ? a : b
 }
 
 function submissionNeedsManualReview(sub, homeworkById) {
@@ -65,7 +106,7 @@ export async function getDashboardStats(orgFilter) {
     User.distinct("_id", {
       ...orgFilter,
       deletedAt: null,
-      lastLoginAt: { $gte: onlineSince },
+      ...onlineByLoginFilter(onlineSince),
     }),
     StudentActivity.distinct("studentId", {
       ...orgFilter,
@@ -116,9 +157,9 @@ export async function listOnlineUsers(orgFilter) {
     User.find({
       ...orgFilter,
       deletedAt: null,
-      lastLoginAt: { $gte: onlineSince },
+      ...onlineByLoginFilter(onlineSince),
     })
-      .select("_id name login type lastLoginAt groupId avatarUrl")
+      .select("_id name login type lastLoginAt lastLogoutAt groupId avatarUrl")
       .lean(),
     StudentActivity.distinct("studentId", {
       ...orgFilter,
@@ -136,7 +177,7 @@ export async function listOnlineUsers(orgFilter) {
           _id: { $in: missingIds },
           deletedAt: null,
         })
-          .select("_id name login type lastLoginAt groupId avatarUrl")
+          .select("_id name login type lastLoginAt lastLogoutAt groupId avatarUrl")
           .lean()
       : []
 
@@ -164,15 +205,11 @@ export async function listOnlineUsers(orgFilter) {
   return users
     .map((u) => {
       const lastLoginAt = u.lastLoginAt ? new Date(u.lastLoginAt) : null
+      const lastLogoutAt = u.lastLogoutAt ? new Date(u.lastLogoutAt) : null
       const lastActivityAt = activityAtById.get(u._id)
         ? new Date(activityAtById.get(u._id))
         : null
-      const lastSeenAt =
-        lastLoginAt && lastActivityAt
-          ? lastLoginAt > lastActivityAt
-            ? lastLoginAt
-            : lastActivityAt
-          : (lastLoginAt ?? lastActivityAt)
+      const lastSeenAt = laterDate(laterDate(lastLoginAt, lastLogoutAt), lastActivityAt)
 
       return {
         id: u._id,
@@ -195,7 +232,7 @@ export async function listOnlineUsers(orgFilter) {
 
 export async function listTeachersOverview(orgFilter) {
   const teachers = await User.find({ ...orgFilter, type: USER_TYPES.TEACHER })
-    .select("name avatarUrl lastLoginAt")
+    .select("name avatarUrl lastLoginAt lastLogoutAt")
     .sort({ name: 1 })
     .lean()
 
@@ -264,8 +301,10 @@ export async function listTeachersOverview(orgFilter) {
     for (const sid of attachedStudentIds) {
       pendingReview += pendingByStudent.get(sid) ?? 0
     }
-    const lastLoginAt = t.lastLoginAt ?? null
-    const isOnline = lastLoginAt ? lastLoginAt >= onlineSince : false
+    const lastLoginAt = t.lastLoginAt ? new Date(t.lastLoginAt) : null
+    const lastLogoutAt = t.lastLogoutAt ? new Date(t.lastLogoutAt) : null
+    const lastActivityAt = laterDate(lastLoginAt, lastLogoutAt)
+    const isOnline = isOnlineFromLogin(lastLoginAt, lastLogoutAt, onlineSince)
 
     return {
       id: t._id,
@@ -273,7 +312,8 @@ export async function listTeachersOverview(orgFilter) {
       avatarUrl: t.avatarUrl ?? null,
       studentCount: attachedStudentIds.size,
       pendingReview,
-      lastActivityAt: lastLoginAt,
+      lastLoginAt: lastLoginAt ? lastLoginAt.toISOString() : null,
+      lastActivityAt: lastActivityAt ? lastActivityAt.toISOString() : null,
       isOnline,
       groupIds: teacherGroups.map((g) => g._id),
       groupNames: teacherGroups.map((g) => g.name),
@@ -417,54 +457,100 @@ function buildAlertKey(type, refId) {
   return `${type}:${refId}`
 }
 
-export async function listAdminAlerts(orgFilter, userId) {
+/**
+ * @param {object} orgFilter
+ * @param {string} userId
+ * @param {{ leadOnly?: boolean }} [opts] When true, only lead-related alerts (sales / leads viewers).
+ */
+export async function listAdminAlerts(orgFilter, userId, opts = {}) {
+  const leadOnly = opts.leadOnly === true
   const now = Date.now()
   const today = startOfToday()
   const reviewCutoff = new Date(now - REVIEW_DELAY_MS)
+  const leadSince = new Date(now - 7 * 24 * 60 * 60 * 1000)
 
-  const [registrations, recentHomework, complaints, overduePayments, delayedReviews, readRows] =
-    await Promise.all([
-      User.find({
-        ...orgFilter,
-        type: USER_TYPES.STUDENT,
-        joinedAt: { $gte: new Date(now - 7 * 24 * 60 * 60 * 1000) },
-      })
-        .select("name joinedAt")
-        .sort({ joinedAt: -1 })
-        .limit(20)
-        .lean(),
-      Submission.find({
-        ...orgFilter,
-        status: "submitted",
-        submittedAt: { $gte: new Date(now - 7 * 24 * 60 * 60 * 1000) },
-      })
-        .select("studentId homeworkId submittedAt")
-        .sort({ submittedAt: -1 })
-        .limit(20)
-        .lean(),
-      IssueReport.find({ ...orgFilter, status: "open" })
-        .sort({ createdAt: -1 })
-        .limit(20)
-        .lean(),
-      Payment.find({
-        ...orgFilter,
-        status: "overdue",
-        dueDate: { $lt: new Date() },
-      })
-        .sort({ dueDate: -1 })
-        .limit(20)
-        .lean(),
-      Submission.find({
-        ...orgFilter,
-        status: "submitted",
-        submittedAt: { $lte: reviewCutoff },
-      })
-        .select("studentId homeworkId submittedAt")
-        .sort({ submittedAt: 1 })
-        .limit(20)
-        .lean(),
-      AdminAlertRead.find({ ...orgFilter, userId }).select("alertKey readAt").lean(),
-    ])
+  const empty = Promise.resolve([])
+  const [
+    registrations,
+    recentHomework,
+    complaints,
+    overduePayments,
+    delayedReviews,
+    recentLeads,
+    dueFollowUps,
+    readRows,
+  ] = await Promise.all([
+    leadOnly
+      ? empty
+      : User.find({
+          ...orgFilter,
+          type: USER_TYPES.STUDENT,
+          joinedAt: { $gte: new Date(now - 7 * 24 * 60 * 60 * 1000) },
+        })
+          .select("name joinedAt")
+          .sort({ joinedAt: -1 })
+          .limit(20)
+          .lean(),
+    leadOnly
+      ? empty
+      : Submission.find({
+          ...orgFilter,
+          status: "submitted",
+          submittedAt: { $gte: new Date(now - 7 * 24 * 60 * 60 * 1000) },
+        })
+          .select("studentId homeworkId submittedAt")
+          .sort({ submittedAt: -1 })
+          .limit(20)
+          .lean(),
+    leadOnly
+      ? empty
+      : IssueReport.find({ ...orgFilter, status: "open" })
+          .sort({ createdAt: -1 })
+          .limit(20)
+          .lean(),
+    leadOnly
+      ? empty
+      : Payment.find({
+          ...orgFilter,
+          status: "overdue",
+          dueDate: { $lt: new Date() },
+        })
+          .sort({ dueDate: -1 })
+          .limit(20)
+          .lean(),
+    leadOnly
+      ? empty
+      : Submission.find({
+          ...orgFilter,
+          status: "submitted",
+          submittedAt: { $lte: reviewCutoff },
+        })
+          .select("studentId homeworkId submittedAt")
+          .sort({ submittedAt: 1 })
+          .limit(20)
+          .lean(),
+    Lead.find({
+      ...orgFilter,
+      createdAt: { $gte: leadSince },
+    })
+      .select("name phone source assigneeId createdAt")
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .lean(),
+    Lead.find({
+      ...orgFilter,
+      followUps: {
+        $elemMatch: {
+          dueAt: { $lte: new Date(now) },
+          cancelledAt: null,
+        },
+      },
+    })
+      .select("name phone assigneeId followUps")
+      .limit(40)
+      .lean(),
+    AdminAlertRead.find({ ...orgFilter, userId }).select("alertKey readAt").lean(),
+  ])
 
   const readKeys = new Set(readRows.map((r) => r.alertKey))
   const homeworkById = await loadHomeworkMap(orgFilter)
@@ -565,7 +651,55 @@ export async function listAdminAlerts(orgFilter, userId) {
     })
   }
 
-  if (registrations.some((s) => s.joinedAt >= today)) {
+  for (const lead of recentLeads) {
+    const key = buildAlertKey("lead_new", lead._id)
+    const sourceLabel = lead.source ? String(lead.source) : "other"
+    alerts.push({
+      id: key,
+      type: "lead_new",
+      title: "New lead",
+      message: `${lead.name} · ${lead.phone || "—"}${sourceLabel === "telegram" ? " (Telegram)" : ""}`,
+      createdAt: lead.createdAt,
+      read: readKeys.has(key),
+      data: {
+        leadId: lead._id,
+        leadName: lead.name,
+        leadPhone: lead.phone || "",
+        source: sourceLabel,
+        href: `/admin/leads?leadId=${encodeURIComponent(lead._id)}`,
+      },
+    })
+  }
+
+  for (const lead of dueFollowUps) {
+    for (const fu of lead.followUps || []) {
+      if (!fu || fu.cancelledAt) continue
+      const dueMs = new Date(fu.dueAt).getTime()
+      if (Number.isNaN(dueMs) || dueMs > now) continue
+      const forUser =
+        fu.createdById === userId || (lead.assigneeId && lead.assigneeId === userId)
+      if (!forUser) continue
+      const key = buildAlertKey("lead_followup", fu.id)
+      alerts.push({
+        id: key,
+        type: "lead_followup",
+        title: "Lead follow-up",
+        message: `${lead.name}: ${fu.text}`,
+        createdAt: fu.dueAt,
+        read: readKeys.has(key),
+        data: {
+          leadId: lead._id,
+          followUpId: fu.id,
+          leadName: lead.name,
+          leadPhone: lead.phone || "",
+          comment: fu.text,
+          href: `/admin/leads?leadId=${encodeURIComponent(lead._id)}`,
+        },
+      })
+    }
+  }
+
+  if (!leadOnly && registrations.some((s) => s.joinedAt >= today)) {
     const count = registrations.filter((s) => s.joinedAt >= today).length
     const key = buildAlertKey("system", `registrations-${today.toISOString().slice(0, 10)}`)
     if (!alerts.some((a) => a.id === key)) {
@@ -581,8 +715,9 @@ export async function listAdminAlerts(orgFilter, userId) {
     }
   }
 
-  alerts.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  return alerts
+  const filtered = leadOnly ? alerts.filter((a) => LEAD_ALERT_TYPES.has(a.type)) : alerts
+  filtered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  return filtered
 }
 
 export async function markAlertRead(orgFilter, userId, alertKey) {

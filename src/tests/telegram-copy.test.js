@@ -4,6 +4,9 @@ import {
   resolveLang,
   resolveMenuCommand,
   matchBtn,
+  matchLangChoice,
+  LANG_CHOICE,
+  languageKeyboard,
   btn,
   copy,
   statusLine,
@@ -21,6 +24,34 @@ describe("telegram-copy resolveLang", () => {
     assert.equal(resolveLang("ru"), "ru")
     assert.equal(resolveLang("ru-RU"), "ru")
     assert.equal(resolveLang("uz"), "uz")
+  })
+})
+
+describe("telegram-copy language selection", () => {
+  it("matches fixed language choice labels", () => {
+    assert.equal(matchLangChoice(LANG_CHOICE.ru), "ru")
+    assert.equal(matchLangChoice(LANG_CHOICE.uz), "uz")
+    assert.equal(matchLangChoice("English"), null)
+  })
+
+  it("exposes bilingual language picker keyboard", () => {
+    const kb = languageKeyboard()
+    assert.deepEqual(kb.keyboard, [[{ text: "Русский" }, { text: "O'zbekcha" }]])
+  })
+
+  it("maps language menu button to /til", () => {
+    assert.equal(resolveMenuCommand("Til"), "/til")
+    assert.equal(resolveMenuCommand("Язык"), "/til")
+    assert.equal(btn("language", "uz"), "Til")
+    assert.equal(btn("language", "ru"), "Язык")
+  })
+
+  it("chooseLanguage is bilingual", () => {
+    const text = copy.chooseLanguage()
+    assert.match(text, /Tilni tanlang/)
+    assert.match(text, /Выберите язык/)
+    assert.match(text, /Русский/)
+    assert.match(text, /O'zbekcha/)
   })
 })
 
@@ -113,5 +144,31 @@ describe("telegram-copy help and commands", () => {
   it("help lists commands", () => {
     assert.match(copy.help("ru"), /\/vazifalar/)
     assert.match(copy.help("uz"), /\/natijalar/)
+    assert.match(copy.help("ru"), /\/til/)
+    assert.match(copy.help("uz"), /\/til/)
+  })
+})
+
+describe("telegram-copy apply / interest lead", () => {
+  it("exposes apply button on role keyboard", () => {
+    assert.equal(matchBtn(btn("apply", "uz"), "apply"), true)
+    assert.equal(matchBtn(btn("apply", "ru"), "apply"), true)
+    assert.match(copy.welcomeNew("ru"), /Заявка на обучение/)
+    assert.match(copy.welcomeNew("uz"), /O'qishga ariza/)
+  })
+
+  it("builds bilingual apply summary", () => {
+    const ru = copy.applySummary("ru", {
+      orgNameHtml: "Demo",
+      nameHtml: "Ali",
+      phoneHtml: "+998901112233",
+      parentNameHtml: "",
+      parentPhoneHtml: "",
+      interestHtml: "English",
+      notesHtml: "",
+    })
+    assert.match(ru, /Проверьте заявку/)
+    assert.match(ru, /Ali/)
+    assert.match(ru, /English/)
   })
 })

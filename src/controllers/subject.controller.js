@@ -2,10 +2,7 @@ import { Subject } from "../models/Subject.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import { tenantFilter, withOrgId } from "../services/tenantScope.service.js"
-import {
-  ensureOrgDefaultSubjects,
-  orgHasEnglishGroups,
-} from "../services/subject.service.js"
+import { ensureOrgDefaultSubjects } from "../services/subject.service.js"
 import { isAdminType } from "../constants/userTypes.js"
 
 export const listSubjects = asyncHandler(async (req, res) => {
@@ -21,13 +18,6 @@ export const listSubjects = asyncHandler(async (req, res) => {
 
   const subjects = await Subject.find(filter).sort({ sortOrder: 1, nameUz: 1 })
   res.json(subjects.map((s) => s.toSafeJSON()))
-})
-
-export const subjectsMeta = asyncHandler(async (req, res) => {
-  const orgId = req.user.orgId
-  if (orgId) await ensureOrgDefaultSubjects(orgId)
-  const hasEnglishGroups = orgId ? await orgHasEnglishGroups(orgId) : true
-  res.json({ hasEnglishGroups })
 })
 
 export const createSubject = asyncHandler(async (req, res) => {

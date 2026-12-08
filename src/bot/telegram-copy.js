@@ -4,6 +4,13 @@
  */
 
 export const DEFAULT_LANG = "uz"
+export const SUPPORTED_LANGS = ["uz", "ru"]
+
+/** Fixed labels for language choice (same in both UIs). */
+export const LANG_CHOICE = {
+  ru: "Русский",
+  uz: "O'zbekcha",
+}
 
 /** @param {string | undefined | null} languageCode Telegram language_code */
 export function resolveLang(languageCode) {
@@ -12,6 +19,23 @@ export function resolveLang(languageCode) {
   if (code.startsWith("ru")) return "ru"
   if (code.startsWith("uz")) return "uz"
   return DEFAULT_LANG
+}
+
+/** @param {string | undefined | null} value */
+export function normalizeBotLang(value) {
+  if (!value) return null
+  const code = String(value).toLowerCase()
+  if (code === "ru" || code.startsWith("ru")) return "ru"
+  if (code === "uz" || code.startsWith("uz")) return "uz"
+  return null
+}
+
+/** @param {string | undefined | null} text */
+export function matchLangChoice(text) {
+  const value = String(text ?? "").trim()
+  if (value === LANG_CHOICE.ru) return "ru"
+  if (value === LANG_CHOICE.uz) return "uz"
+  return null
 }
 
 function pick(lang, dict) {
@@ -23,11 +47,16 @@ export const BTN = {
   student: { uz: "Men o'quvchiman", ru: "Я ученик" },
   parent: { uz: "Men ota-onaman", ru: "Я родитель" },
   org: { uz: "Men tashkilotman", ru: "Я представитель организации" },
+  apply: { uz: "O'qishga ariza", ru: "Заявка на обучение" },
   tasks: { uz: "Vazifalar", ru: "Задания" },
   results: { uz: "Natijalar", ru: "Результаты" },
   children: { uz: "Farzandlarim", ru: "Мои дети" },
   help: { uz: "Yordam", ru: "Помощь" },
   contact: { uz: "Telefon raqamni ulashish", ru: "Поделиться номером телефона" },
+  language: { uz: "Til", ru: "Язык" },
+  skip: { uz: "O'tkazib yuborish", ru: "Пропустить" },
+  cancel: { uz: "Bekor qilish", ru: "Отмена" },
+  confirm: { uz: "Tasdiqlash", ru: "Подтвердить" },
 }
 
 /** Legacy labels (emoji) — keep matching so old keyboards still work. */
@@ -35,11 +64,16 @@ const BTN_LEGACY = {
   student: "👨‍🎓 Men o'quvchiman",
   parent: "👨‍👩‍👧 Men ota-onaman",
   org: "🏢 Men tashkilotman",
+  apply: "📝 O'qishga ariza",
   tasks: "📋 Vazifalar",
   results: "📊 Natijalar",
   children: "👨‍👩‍👧 Farzandlarim",
   help: "ℹ️ Yordam",
   contact: "📱 Telefon raqamni ulashish",
+  language: "🌐 Til",
+  skip: "⏭ O'tkazib yuborish",
+  cancel: "❌ Bekor qilish",
+  confirm: "✅ Tasdiqlash",
 }
 
 export function btn(key, lang = DEFAULT_LANG) {
@@ -57,11 +91,48 @@ export function matchBtn(text, key) {
 export function roleKeyboard(lang = DEFAULT_LANG) {
   return {
     keyboard: [
+      [{ text: btn("apply", lang) }],
       [{ text: btn("student", lang) }],
       [{ text: btn("parent", lang) }],
       [{ text: btn("org", lang) }],
-      [{ text: btn("help", lang) }],
+      [{ text: btn("help", lang) }, { text: btn("language", lang) }],
     ],
+    resize_keyboard: true,
+    is_persistent: true,
+  }
+}
+
+/** Temporary keyboard while collecting an interest application. */
+export function applyCancelKeyboard(lang = DEFAULT_LANG) {
+  return {
+    keyboard: [[{ text: btn("cancel", lang) }]],
+    resize_keyboard: true,
+    is_persistent: true,
+  }
+}
+
+export function applySkipKeyboard(lang = DEFAULT_LANG) {
+  return {
+    keyboard: [[{ text: btn("skip", lang) }], [{ text: btn("cancel", lang) }]],
+    resize_keyboard: true,
+    is_persistent: true,
+  }
+}
+
+export function applyPhoneKeyboard(lang = DEFAULT_LANG) {
+  return {
+    keyboard: [
+      [{ text: btn("contact", lang), request_contact: true }],
+      [{ text: btn("cancel", lang) }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  }
+}
+
+export function applyConfirmKeyboard(lang = DEFAULT_LANG) {
+  return {
+    keyboard: [[{ text: btn("confirm", lang) }], [{ text: btn("cancel", lang) }]],
     resize_keyboard: true,
     is_persistent: true,
   }
@@ -71,9 +142,19 @@ export function menuKeyboard(lang = DEFAULT_LANG) {
   return {
     keyboard: [
       [{ text: btn("tasks", lang) }, { text: btn("results", lang) }],
-      [{ text: btn("children", lang) }, { text: btn("help", lang) }],
+      [{ text: btn("children", lang) }, { text: btn("apply", lang) }],
+      [{ text: btn("help", lang) }, { text: btn("language", lang) }],
       [{ text: btn("contact", lang), request_contact: true }],
     ],
+    resize_keyboard: true,
+    is_persistent: true,
+  }
+}
+
+/** Language picker shown on /start (first time) and /til. */
+export function languageKeyboard() {
+  return {
+    keyboard: [[{ text: LANG_CHOICE.ru }, { text: LANG_CHOICE.uz }]],
     resize_keyboard: true,
     is_persistent: true,
   }
@@ -85,6 +166,7 @@ export function resolveMenuCommand(text) {
   if (matchBtn(text, "results")) return "/natijalar"
   if (matchBtn(text, "children")) return "/farzandlarim"
   if (matchBtn(text, "help")) return "/yordam"
+  if (matchBtn(text, "language")) return "/til"
   return null
 }
 
@@ -184,6 +266,7 @@ export function botCommands(lang = DEFAULT_LANG) {
       { command: "vazifalar", description: "Joriy vazifalar" },
       { command: "natijalar", description: "Oxirgi natijalar" },
       { command: "farzandlarim", description: "Farzandlar ro'yxati" },
+      { command: "til", description: "Tilni tanlash (ru/uz)" },
       { command: "yordam", description: "Yordam" },
       { command: "uzish", description: "Kuzatuvni to'xtatish" },
     ],
@@ -192,6 +275,7 @@ export function botCommands(lang = DEFAULT_LANG) {
       { command: "vazifalar", description: "Текущие задания" },
       { command: "natijalar", description: "Последние результаты" },
       { command: "farzandlarim", description: "Список детей" },
+      { command: "til", description: "Выбор языка (ru/uz)" },
       { command: "yordam", description: "Помощь" },
       { command: "uzish", description: "Отключить уведомления" },
     ],
@@ -200,6 +284,22 @@ export function botCommands(lang = DEFAULT_LANG) {
 
 // ─── Interactive bot messages ──────────────────────────────────────────────────
 export const copy = {
+  chooseLanguage() {
+    return [
+      "<b>Tilni tanlang / Выберите язык</b>",
+      "",
+      `${LANG_CHOICE.ru} — русский`,
+      `${LANG_CHOICE.uz} — o'zbekcha`,
+    ].join("\n")
+  },
+
+  languageSet(lang = DEFAULT_LANG) {
+    return pick(lang, {
+      uz: "Til saqlandi: <b>O'zbekcha</b>.",
+      ru: "Язык сохранён: <b>русский</b>.",
+    })
+  },
+
   help(lang = DEFAULT_LANG) {
     return pick(lang, {
       uz:
@@ -207,6 +307,7 @@ export const copy = {
         "/vazifalar — joriy vazifalar\n" +
         "/natijalar — oxirgi natijalar\n" +
         "/farzandlarim — farzandlar ro'yxati\n" +
+        "/til — tilni tanlash\n" +
         "/uzish — kuzatuvni to'xtatish\n" +
         "/yordam — yordam",
       ru:
@@ -214,6 +315,7 @@ export const copy = {
         "/vazifalar — текущие задания\n" +
         "/natijalar — последние результаты\n" +
         "/farzandlarim — список детей\n" +
+        "/til — выбор языка\n" +
         "/uzish — отключить уведомления\n" +
         "/yordam — помощь",
     })
@@ -246,12 +348,14 @@ export const copy = {
     const student = btn("student", lang)
     const parent = btn("parent", lang)
     const org = btn("org", lang)
+    const apply = btn("apply", lang)
     return pick(lang, {
       uz: [
         "<b>Learnix ga xush kelibsiz</b>",
         "",
         "Kim sifatida davom etasiz?",
         "",
+        `${apply} — o'qishga qiziqish bildirib, ariza qoldirasiz.`,
         `${student} — login va parol olasiz.`,
         `${parent} — farzandingiz o'qishini kuzatasiz.`,
         `${org} — tashkilot egasi sifatida login va parol olasiz.`,
@@ -261,10 +365,185 @@ export const copy = {
         "",
         "Выберите роль, чтобы продолжить:",
         "",
+        `${apply} — оставьте заявку, если хотите учиться.`,
         `${student} — получите логин и пароль.`,
         `${parent} — следите за обучением ребёнка.`,
         `${org} — получите логин и пароль владельца организации.`,
       ].join("\n"),
+    })
+  },
+
+  applyAskOrg(lang) {
+    return pick(lang, {
+      uz: [
+        "<b>O'qishga ariza</b>",
+        "",
+        "O'quv markazi <b>subdomenini</b> yoki nomini yuboring.",
+        "Masalan: <code>demo</code>",
+      ].join("\n"),
+      ru: [
+        "<b>Заявка на обучение</b>",
+        "",
+        "Отправьте <b>субдомен</b> или название учебного центра.",
+        "Например: <code>demo</code>",
+      ].join("\n"),
+    })
+  },
+
+  applyOrgNotFound(lang) {
+    return pick(lang, {
+      uz: "Markaz topilmadi. Subdomen yoki nomni tekshirib, qayta yuboring — yoki bekor qiling.",
+      ru: "Центр не найден. Проверьте субдомен или название и отправьте снова — или отмените заявку.",
+    })
+  },
+
+  applyOrgSet(lang, orgNameHtml) {
+    return pick(lang, {
+      uz: `Markaz: <b>${orgNameHtml}</b>`,
+      ru: `Центр: <b>${orgNameHtml}</b>`,
+    })
+  },
+
+  applyAskName(lang) {
+    return pick(lang, {
+      uz: "O'quvchining <b>to'liq ismini</b> yozing.",
+      ru: "Напишите <b>полное имя</b> ученика.",
+    })
+  },
+
+  applyAskPhone(lang) {
+    return pick(lang, {
+      uz: [
+        "O'quvchining <b>telefon raqamini</b> yuboring.",
+        "Qulayroq: pastdagi tugma orqali raqamingizni ulashing yoki +998... formatida yozing.",
+      ].join("\n"),
+      ru: [
+        "Отправьте <b>телефон</b> ученика.",
+        "Удобнее нажать кнопку ниже и поделиться номером — или напишите в формате +998...",
+      ].join("\n"),
+    })
+  },
+
+  applyBadPhone(lang) {
+    return pick(lang, {
+      uz: "Telefon raqami noto'g'ri. Masalan: <code>+998901234567</code>",
+      ru: "Некорректный телефон. Например: <code>+998901234567</code>",
+    })
+  },
+
+  applyAskParentName(lang) {
+    return pick(lang, {
+      uz: "Ota-ona (yoki vasiy) ismini yozing — yoki o'tkazib yuboring.",
+      ru: "Напишите имя родителя (или опекуна) — или пропустите шаг.",
+    })
+  },
+
+  applyAskParentPhone(lang) {
+    return pick(lang, {
+      uz: "Ota-ona telefonini yozing — yoki o'tkazib yuboring.",
+      ru: "Напишите телефон родителя — или пропустите шаг.",
+    })
+  },
+
+  applyAskInterest(lang) {
+    return pick(lang, {
+      uz: "Qaysi fan / kursga qiziqasiz? Masalan: Ingliz tili, Matematika.",
+      ru: "Какой предмет / курс интересует? Например: Английский, Математика.",
+    })
+  },
+
+  applyAskNotes(lang) {
+    return pick(lang, {
+      uz: "Qo'shimcha izoh (qulay vaqt, savol) — yoki o'tkazib yuboring.",
+      ru: "Дополнительный комментарий (удобное время, вопрос) — или пропустите.",
+    })
+  },
+
+  applySummary(lang, fields) {
+    const lines = [
+      pick(lang, { uz: "<b>Arizani tekshiring</b>", ru: "<b>Проверьте заявку</b>" }),
+      "",
+      pick(lang, { uz: `Markaz: <b>${fields.orgNameHtml}</b>`, ru: `Центр: <b>${fields.orgNameHtml}</b>` }),
+      pick(lang, { uz: `O'quvchi: <b>${fields.nameHtml}</b>`, ru: `Ученик: <b>${fields.nameHtml}</b>` }),
+      pick(lang, { uz: `Telefon: <b>${fields.phoneHtml}</b>`, ru: `Телефон: <b>${fields.phoneHtml}</b>` }),
+    ]
+    if (fields.parentNameHtml) {
+      lines.push(
+        pick(lang, {
+          uz: `Ota-ona: <b>${fields.parentNameHtml}</b>`,
+          ru: `Родитель: <b>${fields.parentNameHtml}</b>`,
+        }),
+      )
+    }
+    if (fields.parentPhoneHtml) {
+      lines.push(
+        pick(lang, {
+          uz: `Ota-ona tel.: <b>${fields.parentPhoneHtml}</b>`,
+          ru: `Тел. родителя: <b>${fields.parentPhoneHtml}</b>`,
+        }),
+      )
+    }
+    if (fields.interestHtml) {
+      lines.push(
+        pick(lang, {
+          uz: `Qiziqish: <b>${fields.interestHtml}</b>`,
+          ru: `Интерес: <b>${fields.interestHtml}</b>`,
+        }),
+      )
+    }
+    if (fields.notesHtml) {
+      lines.push(
+        pick(lang, {
+          uz: `Izoh: ${fields.notesHtml}`,
+          ru: `Комментарий: ${fields.notesHtml}`,
+        }),
+      )
+    }
+    lines.push(
+      "",
+      pick(lang, {
+        uz: "Hammasi to'g'ri bo'lsa — <b>Tasdiqlash</b> ni bosing.",
+        ru: "Если всё верно — нажмите <b>Подтвердить</b>.",
+      }),
+    )
+    return lines.join("\n")
+  },
+
+  applySubmitted(lang, orgNameHtml) {
+    return pick(lang, {
+      uz: [
+        "<b>Ariza qabul qilindi</b>",
+        "",
+        `${orgNameHtml} markazi tez orada bog'lanadi.`,
+        "Rahmat!",
+      ].join("\n"),
+      ru: [
+        "<b>Заявка принята</b>",
+        "",
+        `Центр ${orgNameHtml} скоро свяжется с вами.`,
+        "Спасибо!",
+      ].join("\n"),
+    })
+  },
+
+  applyCancelled(lang) {
+    return pick(lang, {
+      uz: "Ariza bekor qilindi. Kerak bo'lsa, menyudan qayta boshlashingiz mumkin.",
+      ru: "Заявка отменена. При необходимости начните снова из меню.",
+    })
+  },
+
+  applyError(lang) {
+    return pick(lang, {
+      uz: "Arizani saqlab bo'lmadi. Keyinroq qayta urinib ko'ring.",
+      ru: "Не удалось сохранить заявку. Попробуйте позже.",
+    })
+  },
+
+  applyNeedName(lang) {
+    return pick(lang, {
+      uz: "Ism kamida 2 belgidan iborat bo'lishi kerak.",
+      ru: "Имя должно быть не короче 2 символов.",
     })
   },
 

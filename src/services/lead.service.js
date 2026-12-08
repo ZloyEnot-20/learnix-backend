@@ -3,13 +3,18 @@ import {
   DEFAULT_COLUMN_COLOR,
   DEFAULT_LEAD_STAGES,
   DEFAULT_STAGE_COLORS,
+  LEAD_CLAIM_STAGE_KEY,
   LeadStage,
   LEAD_LOSS_REASONS,
   LEAD_SOURCES,
+  PROTECTED_LEAD_STAGE_KEYS,
   STAGE_COLOR_PALETTE,
 } from "../models/LeadStage.js"
+import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
 import { User } from "../models/User.js"
 import { ApiError } from "../utils/ApiError.js"
+import { hasStaffPermission } from "./permissions.service.js"
+import { hasRbacPermission } from "./rbac.service.js"
 import { assertTenantDoc, tenantFilter, withOrgId } from "./tenantScope.service.js"
 
 const ACTIVE_STAGE_FILTER = { deletedAt: null }
@@ -22,6 +27,37 @@ function normalizeStageColor(raw) {
     throw ApiError.badRequest("Invalid stage color")
   }
   return value.toLowerCase()
+}
+
+async function ensureDefaultStageRows(orgId) {
+  for (const def of DEFAULT_LEAD_STAGES) {
+    const existing = await LeadStage.findOne({ orgId, key: def.key })
+    if (!existing) {
+      await LeadStage.create({
+        orgId,
+        key: def.key,
+        nameUz: def.nameUz,
+        nameRu: def.nameRu,
+        nameEn: def.nameEn,
+        sortOrder: def.sortOrder,
+        color: def.color || DEFAULT_STAGE_COLORS[def.key] || null,
+        columnColor: def.columnColor || DEFAULT_COLUMN_COLOR,
+        isWon: def.isWon === true,
+        isLost: def.isLost === true,
+        deletedAt: null,
+      })
+      continue
+    }
+    // Revive soft-deleted built-ins (esp. "new" / claim stage).
+    if (existing.deletedAt) {
+      existing.deletedAt = null
+      if (!existing.color) {
+        existing.color = def.color || DEFAULT_STAGE_COLORS[def.key] || null
+      }
+      if (!existing.columnColor) existing.columnColor = DEFAULT_COLUMN_COLOR
+      await existing.save()
+    }
+  }
 }
 
 export async function ensureLeadStages(orgId) {
@@ -43,6 +79,7 @@ export async function ensureLeadStages(orgId) {
       })),
     )
   } else {
+    await ensureDefaultStageRows(orgId)
     // Backfill accent / column colors for stages created before those fields existed.
     const missing = await LeadStage.find({
       orgId,
@@ -72,6 +109,12 @@ export async function ensureLeadStages(orgId) {
     }
   }
   return LeadStage.find({ orgId, ...ACTIVE_STAGE_FILTER }).sort({ sortOrder: 1 })
+}
+
+function canReassignLeads(req) {
+  if (hasStaffPermission(req, STAFF_PERMISSIONS.LEADS_REASSIGN)) return true
+  const perms = req.user?.rbacPermissions
+  return hasRbacPermission(perms, "leads", "reassign", { needScope: "all" })
 }
 
 export async function listStages(req) {
@@ -163,6 +206,9 @@ export async function createStage(req, input = {}) {
 export async function deleteStage(req, stageId) {
   const stage = await assertTenantDoc(LeadStage, stageId, req)
   if (!stage || stage.deletedAt) throw ApiError.notFound("Stage not found")
+  if (PROTECTED_LEAD_STAGE_KEYS.includes(stage.key)) {
+    throw ApiError.badRequest("Cannot delete the New pipeline column")
+  }
 
   const { orgId } = tenantFilter(req)
   const activeCount = await LeadStage.countDocuments({ orgId, ...ACTIVE_STAGE_FILTER })
@@ -170,13 +216,20 @@ export async function deleteStage(req, stageId) {
     throw ApiError.badRequest("Cannot delete the last pipeline column")
   }
 
+  // Never dump leads back into "New" (claim-only entry). Prefer the claim stage.
   const fallback =
     (await LeadStage.findOne({
       orgId,
       ...ACTIVE_STAGE_FILTER,
-      key: "new",
+      key: LEAD_CLAIM_STAGE_KEY,
       _id: { $ne: stageId },
     })) ||
+    (await LeadStage.findOne({
+      orgId,
+      ...ACTIVE_STAGE_FILTER,
+      key: { $ne: "new" },
+      _id: { $ne: stageId },
+    }).sort({ sortOrder: 1 })) ||
     (await LeadStage.findOne({
       orgId,
       ...ACTIVE_STAGE_FILTER,
@@ -238,10 +291,88 @@ function buildLeadFilter(req, query = {}) {
   return filter
 }
 
+const DEFAULT_LEAD_PAGE_SIZE = 10
+const MAX_LEAD_PAGE_SIZE = 100
+
+function parseLeadPageSize(raw, fallback = DEFAULT_LEAD_PAGE_SIZE) {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(MAX_LEAD_PAGE_SIZE, Math.max(1, Math.floor(n)))
+}
+
+function parseLeadOffset(raw) {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return Math.floor(n)
+}
+
+/**
+ * Paginated leads list.
+ * Pass `limit` to get `{ items, total, limit, offset, hasMore }`.
+ * Without `limit`, returns a flat array (legacy, capped at 500).
+ */
 export async function listLeads(req, query = {}) {
   const filter = buildLeadFilter(req, query)
-  const leads = await Lead.find(filter).sort({ updatedAt: -1 }).limit(500)
-  return leads.map((l) => l.toSafeJSON())
+  const paginate = query.limit != null && query.limit !== ""
+  if (!paginate) {
+    const leads = await Lead.find(filter).sort({ updatedAt: -1 }).limit(500)
+    return leads.map((l) => l.toSafeJSON())
+  }
+
+  const limit = parseLeadPageSize(query.limit)
+  const offset = parseLeadOffset(query.offset)
+  const [leads, total] = await Promise.all([
+    Lead.find(filter).sort({ updatedAt: -1 }).skip(offset).limit(limit),
+    Lead.countDocuments(filter),
+  ])
+  const items = leads.map((l) => l.toSafeJSON())
+  return {
+    items,
+    total,
+    limit,
+    offset,
+    hasMore: offset + items.length < total,
+  }
+}
+
+/**
+ * Pipeline open: first `limit` leads per stage + totals (one round-trip).
+ */
+export async function listBoard(req, query = {}) {
+  const { orgId } = tenantFilter(req)
+  if (!orgId) throw ApiError.forbidden("Organization context required")
+
+  const stages = await ensureLeadStages(orgId)
+  const limit = parseLeadPageSize(query.limit, DEFAULT_LEAD_PAGE_SIZE)
+  const baseQuery = { ...query }
+  delete baseQuery.stageId
+  delete baseQuery.limit
+  delete baseQuery.offset
+
+  const columns = {}
+  await Promise.all(
+    stages.map(async (stage) => {
+      const filter = buildLeadFilter(req, { ...baseQuery, stageId: stage._id })
+      const [leads, total] = await Promise.all([
+        Lead.find(filter).sort({ updatedAt: -1 }).limit(limit),
+        Lead.countDocuments(filter),
+      ])
+      const items = leads.map((l) => l.toSafeJSON())
+      columns[stage._id] = {
+        items,
+        total,
+        limit,
+        offset: 0,
+        hasMore: items.length < total,
+      }
+    }),
+  )
+
+  return {
+    stages: stages.map((s) => s.toSafeJSON()),
+    columns,
+    limit,
+  }
 }
 
 export async function getLead(req, id) {
@@ -266,7 +397,9 @@ export async function createLead(req, input) {
       subjectId: input.subjectId || null,
       source,
       stageId: input.stageId || newStage._id,
-      assigneeId: input.assigneeId || req.user.id,
+      // New leads stay unassigned until claimed ("Assign to me").
+      assigneeId: input.assigneeId !== undefined ? input.assigneeId || null : null,
+      priority: ["low", "medium", "high"].includes(input.priority) ? input.priority : "medium",
       estimatedValue: Math.max(0, Number(input.estimatedValue) || 0),
       notes: input.notes ? String(input.notes).trim() : "",
       stageHistory: [
@@ -297,7 +430,23 @@ export async function updateLead(req, id, input) {
     if (!LEAD_SOURCES.includes(input.source)) throw ApiError.badRequest("Invalid source")
     lead.source = input.source
   }
-  if (input.assigneeId !== undefined) lead.assigneeId = input.assigneeId || null
+  if (input.assigneeId !== undefined) {
+    const nextAssignee = input.assigneeId || null
+    const prevAssignee = lead.assigneeId || null
+    if (nextAssignee !== prevAssignee) {
+      const claimingSelf = nextAssignee === req.user?.id && !prevAssignee
+      if (!claimingSelf && !canReassignLeads(req)) {
+        throw ApiError.forbidden("You don't have permission to reassign leads")
+      }
+      lead.assigneeId = nextAssignee
+    }
+  }
+  if (input.priority != null) {
+    if (!["low", "medium", "high"].includes(input.priority)) {
+      throw ApiError.badRequest("Invalid priority")
+    }
+    lead.priority = input.priority
+  }
   if (input.estimatedValue !== undefined) {
     lead.estimatedValue = Math.max(0, Number(input.estimatedValue) || 0)
   }
@@ -312,11 +461,21 @@ export async function moveLead(req, id, { stageId, lossReason, note }) {
   if (!lead) throw ApiError.notFound("Lead not found")
 
   const stage = await assertTenantDoc(LeadStage, stageId, req)
-  if (!stage) throw ApiError.notFound("Stage not found")
+  if (!stage || stage.deletedAt) throw ApiError.notFound("Stage not found")
+
+  // Leads leave "New" via claim; they cannot be moved back into it.
+  if (stage.key === "new" && lead.stageId !== stageId) {
+    throw ApiError.badRequest("Cannot move a lead back to the New stage")
+  }
+
+  const trimmedNote = note ? String(note).trim() : ""
 
   if (stage.isLost) {
     if (!lossReason || !LEAD_LOSS_REASONS.includes(lossReason)) {
       throw ApiError.badRequest("lossReason is required when moving to lost stage")
+    }
+    if (!trimmedNote) {
+      throw ApiError.badRequest("Comment is required when moving to lost stage")
     }
     lead.lossReason = lossReason
   } else {
@@ -331,7 +490,57 @@ export async function moveLead(req, id, { stageId, lossReason, note }) {
       toStageId: stageId,
       changedById: req.user.id,
       changedByName: req.user.name || "",
-      note: note ? String(note).trim() : "",
+      note: trimmedNote,
+      at: new Date(),
+    })
+    if (stage.isLost && trimmedNote) {
+      lead.comments.push({
+        text: trimmedNote,
+        authorId: req.user.id,
+        authorName: req.user.name || "",
+      })
+    }
+  }
+
+  await lead.save()
+  return lead.toSafeJSON()
+}
+
+/**
+ * Claim a lead: set assignee to the current user and, when still in "New",
+ * move it into the "Need to contact" column.
+ */
+export async function assignLeadToMe(req, id) {
+  const lead = await assertTenantDoc(Lead, id, req)
+  if (!lead) throw ApiError.notFound("Lead not found")
+
+  const { orgId } = tenantFilter(req)
+  const stages = await ensureLeadStages(orgId)
+  const newStage = stages.find((s) => s.key === "new")
+  const claimStage =
+    stages.find((s) => s.key === LEAD_CLAIM_STAGE_KEY) ||
+    stages.find((s) => s.key === "contacted") ||
+    stages.find((s) => s.key !== "new")
+
+  if (!claimStage) throw ApiError.badRequest("No claim stage configured")
+
+  const prevAssignee = lead.assigneeId || null
+  if (prevAssignee && prevAssignee !== req.user.id && !canReassignLeads(req)) {
+    throw ApiError.forbidden("You don't have permission to reassign leads")
+  }
+
+  lead.assigneeId = req.user.id
+
+  const fromStageId = lead.stageId
+  const inNew = newStage && fromStageId === newStage._id
+  if (inNew && fromStageId !== claimStage._id) {
+    lead.stageId = claimStage._id
+    lead.stageHistory.push({
+      fromStageId,
+      toStageId: claimStage._id,
+      changedById: req.user.id,
+      changedByName: req.user.name || "",
+      note: "assigned_to_me",
       at: new Date(),
     })
   }
@@ -352,6 +561,47 @@ export async function addComment(req, id, text) {
     authorName: req.user.name || "",
     createdAt: new Date(),
   })
+  await lead.save()
+  return lead.toSafeJSON()
+}
+
+export async function addFollowUp(req, id, { text, dueAt }) {
+  const lead = await assertTenantDoc(Lead, id, req)
+  if (!lead) throw ApiError.notFound("Lead not found")
+  const trimmed = String(text || "").trim()
+  if (!trimmed) throw ApiError.badRequest("Follow-up text is required")
+  const due = dueAt instanceof Date ? dueAt : new Date(dueAt)
+  if (Number.isNaN(due.getTime())) throw ApiError.badRequest("Invalid dueAt")
+  if (due.getTime() <= Date.now()) {
+    throw ApiError.badRequest("dueAt must be in the future")
+  }
+
+  const now = new Date()
+  lead.comments.push({
+    text: trimmed,
+    authorId: req.user.id,
+    authorName: req.user.name || "",
+    createdAt: now,
+  })
+  lead.followUps.push({
+    text: trimmed,
+    dueAt: due,
+    createdById: req.user.id,
+    createdByName: req.user.name || "",
+    createdAt: now,
+    cancelledAt: null,
+  })
+  await lead.save()
+  return lead.toSafeJSON()
+}
+
+export async function cancelFollowUp(req, id, followUpId) {
+  const lead = await assertTenantDoc(Lead, id, req)
+  if (!lead) throw ApiError.notFound("Lead not found")
+  const fu = (lead.followUps || []).find((f) => f.id === followUpId)
+  if (!fu) throw ApiError.notFound("Follow-up not found")
+  if (fu.cancelledAt) return lead.toSafeJSON()
+  fu.cancelledAt = new Date()
   await lead.save()
   return lead.toSafeJSON()
 }

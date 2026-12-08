@@ -90,6 +90,9 @@ const userSchema = new mongoose.Schema(
     /** Updated on each successful password login (web or mobile). */
     lastLoginAt: { type: Date },
 
+    /** Set on explicit logout so "online" is not inferred from a stale lastLoginAt. */
+    lastLogoutAt: { type: Date },
+
     /** Gamification — stored on student users, updated incrementally or via recompute. */
     totalPoints: { type: Number, default: 0, min: 0 },
     level: { type: Number, default: 1, min: 1, max: 30 },

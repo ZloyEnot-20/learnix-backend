@@ -151,6 +151,8 @@ export const updateOrgSettings = asyncHandler(async (req, res) => {
     failHomeworkOnAppExit,
     billingDueDay,
     prorateInvoices,
+    conductedLessonsTarget,
+    conductedLessonsCritical,
   } = req.body
 
   await ensurePlatformDb()
@@ -193,6 +195,45 @@ export const updateOrgSettings = asyncHandler(async (req, res) => {
     details.prorateInvoices = {
       from: previous.prorateInvoices,
       to: Boolean(prorateInvoices),
+    }
+  }
+
+  const nextTarget =
+    conductedLessonsTarget !== undefined
+      ? Math.floor(Number(conductedLessonsTarget))
+      : previous.conductedLessonsTarget
+  const nextCritical =
+    conductedLessonsCritical !== undefined
+      ? Math.floor(Number(conductedLessonsCritical))
+      : previous.conductedLessonsCritical
+
+  if (conductedLessonsTarget !== undefined || conductedLessonsCritical !== undefined) {
+    if (
+      !Number.isFinite(nextTarget) ||
+      nextTarget < 1 ||
+      nextTarget > 100 ||
+      !Number.isFinite(nextCritical) ||
+      nextCritical < 0 ||
+      nextCritical > 99
+    ) {
+      throw ApiError.badRequest("Invalid conducted lessons thresholds")
+    }
+    if (nextCritical >= nextTarget) {
+      throw ApiError.badRequest("conductedLessonsCritical must be lower than conductedLessonsTarget")
+    }
+    if (conductedLessonsTarget !== undefined) {
+      $set["settings.conductedLessonsTarget"] = nextTarget
+      details.conductedLessonsTarget = {
+        from: previous.conductedLessonsTarget,
+        to: nextTarget,
+      }
+    }
+    if (conductedLessonsCritical !== undefined) {
+      $set["settings.conductedLessonsCritical"] = nextCritical
+      details.conductedLessonsCritical = {
+        from: previous.conductedLessonsCritical,
+        to: nextCritical,
+      }
     }
   }
 

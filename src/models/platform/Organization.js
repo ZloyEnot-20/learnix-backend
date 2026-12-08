@@ -24,6 +24,10 @@ const organizationSchema = new Schema(
       billingDueDay: { type: Number, default: 5, min: 1, max: 28 },
       /** When true, mid-month join/leave prorates invoice by scheduled lessons. */
       prorateInvoices: { type: Boolean, default: false },
+      /** Target % of conducted lessons (teacher KPI). Default 90. */
+      conductedLessonsTarget: { type: Number, default: 90, min: 1, max: 100 },
+      /** Critical % threshold for conducted lessons. Default 80. */
+      conductedLessonsCritical: { type: Number, default: 80, min: 0, max: 99 },
     },
   },
   { timestamps: true, _id: false },

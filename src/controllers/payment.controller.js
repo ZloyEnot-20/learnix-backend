@@ -226,21 +226,60 @@ export const markUnpaid = asyncHandler(async (req, res) => {
   res.json(payment)
 })
 
+function emptyGroupFinanceSummary() {
+  return { expectedTotal: 0, paidTotal: 0, overdueTotal: 0, pendingTotal: 0 }
+}
+
+function accumulateGroupFinanceSummary(summary, payment) {
+  summary.expectedTotal += payment.amount
+  const paid = effectivePaidAmount(payment)
+  if (payment.status === "paid" || paid >= payment.amount) summary.paidTotal += paid
+  else if (paid > 0) summary.paidTotal += paid
+  else if (payment.status === "overdue") summary.overdueTotal += payment.amount
+  else summary.pendingTotal += payment.amount
+}
+
 /** Finance summary for a group. */
 export const groupFinanceSummary = asyncHandler(async (req, res) => {
   await assertOrgGroup(req.params.id, req)
   const payments = await Payment.find({ groupId: req.params.id, ...tenantFilter(req) })
-  let expectedTotal = 0
-  let paidTotal = 0
-  let overdueTotal = 0
-  let pendingTotal = 0
-  for (const p of payments) {
-    expectedTotal += p.amount
-    const paid = effectivePaidAmount(p)
-    if (p.status === "paid" || paid >= p.amount) paidTotal += paid
-    else if (paid > 0) paidTotal += paid
-    else if (p.status === "overdue") overdueTotal += p.amount
-    else pendingTotal += p.amount
+  const summary = emptyGroupFinanceSummary()
+  for (const p of payments) accumulateGroupFinanceSummary(summary, p)
+  res.json(summary)
+})
+
+/**
+ * Batch finance summaries for many groups in one query.
+ * Query: ?ids=id1,id2,... — returns { [groupId]: summary }.
+ * Scoped to the caller's org / teacher-visible groups.
+ */
+export const groupFinanceSummaries = asyncHandler(async (req, res) => {
+  const requestedIds = req.query.ids
+  const allowedIds = await resourceGroupIds(req, STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL)
+  const groupIds =
+    allowedIds === null
+      ? requestedIds
+      : requestedIds.filter((id) => allowedIds.includes(String(id)))
+
+  const result = Object.fromEntries(
+    requestedIds.map((id) => [id, emptyGroupFinanceSummary()]),
+  )
+  if (groupIds.length === 0) {
+    res.json(result)
+    return
   }
-  res.json({ expectedTotal, paidTotal, overdueTotal, pendingTotal })
+
+  const payments = await Payment.find({
+    groupId: { $in: groupIds },
+    ...tenantFilter(req),
+  }).select("groupId amount paidAmount status")
+
+  for (const payment of payments) {
+    const key = String(payment.groupId)
+    const summary = result[key] ?? emptyGroupFinanceSummary()
+    accumulateGroupFinanceSummary(summary, payment)
+    result[key] = summary
+  }
+
+  res.json(result)
 })

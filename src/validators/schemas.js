@@ -469,6 +469,18 @@ export const recordPaymentSchema = {
     method: z.enum(["cash", "card", "transfer"]).optional(),
   }),
 }
+/** Batch finance summaries: ?ids=id1,id2,... (max 200). */
+export const groupSummariesQuerySchema = {
+  query: z.object({
+    ids: z
+      .string()
+      .min(1)
+      .transform((raw) =>
+        [...new Set(raw.split(",").map((id) => id.trim()).filter(Boolean))].slice(0, 200),
+      )
+      .refine((ids) => ids.length > 0, { message: "At least one group id is required" }),
+  }),
+}
 
 // ---------- Lessons & attendance ----------
 const attendanceStatus = z.enum(["present", "absent", "late", "excused"])
@@ -479,6 +491,18 @@ export const listLessonsSchema = {
   query: z.object({
     groupId: z.string().min(1),
     month: monthOnly.optional(),
+    /** When "1"/"true", prune+sync scheduled lessons for the month (writes). */
+    sync: z
+      .union([z.literal("1"), z.literal("true"), z.literal("0"), z.literal("false")])
+      .optional(),
+  }),
+}
+
+export const groupWorkspaceQuerySchema = {
+  params: idParam,
+  query: z.object({
+    from: monthOnly.optional(),
+    to: monthOnly.optional(),
   }),
 }
 
@@ -500,6 +524,8 @@ export const deleteLessonSchema = {
   }),
 }
 
+const cancelFault = z.enum(["teacher", "student", "admin", "external"])
+
 export const updateLessonSchema = {
   params: idParam,
   body: z
@@ -510,6 +536,7 @@ export const updateLessonSchema = {
       confirmConflicts: z.boolean().optional(),
       canceled: z.boolean().optional(),
       cancelReason: z.string().max(1000).optional(),
+      cancelFault: cancelFault.optional(),
       attendance: z
         .array(
           z.object({
@@ -526,6 +553,13 @@ export const updateLessonSchema = {
           code: z.ZodIssueCode.custom,
           message: "Comment is required when canceling a lesson",
           path: ["cancelReason"],
+        })
+      }
+      if (data.canceled === true && !data.cancelFault) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "cancelFault is required when canceling a lesson",
+          path: ["cancelFault"],
         })
       }
     }),
@@ -1001,16 +1035,36 @@ export const updateOrgSettingsSchema = {
       failHomeworkOnAppExit: z.boolean().optional(),
       billingDueDay: z.number().int().min(1).max(28).optional(),
       prorateInvoices: z.boolean().optional(),
+      conductedLessonsTarget: z.number().int().min(1).max(100).optional(),
+      conductedLessonsCritical: z.number().int().min(0).max(99).optional(),
     })
-    .refine(
-      (data) =>
+    .superRefine((data, ctx) => {
+      const hasAny =
         data.allowScreenshots !== undefined ||
         data.entryTestAutocomplete !== undefined ||
         data.failHomeworkOnAppExit !== undefined ||
         data.billingDueDay !== undefined ||
-        data.prorateInvoices !== undefined,
-      { message: "At least one setting is required" },
-    ),
+        data.prorateInvoices !== undefined ||
+        data.conductedLessonsTarget !== undefined ||
+        data.conductedLessonsCritical !== undefined
+      if (!hasAny) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "At least one setting is required",
+        })
+      }
+      if (
+        data.conductedLessonsTarget !== undefined &&
+        data.conductedLessonsCritical !== undefined &&
+        data.conductedLessonsCritical >= data.conductedLessonsTarget
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "conductedLessonsCritical must be lower than conductedLessonsTarget",
+          path: ["conductedLessonsCritical"],
+        })
+      }
+    }),
 }
 
 // ---------- Telegram bot invites ----------

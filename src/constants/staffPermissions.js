@@ -8,6 +8,7 @@ export const STAFF_PERMISSIONS = {
   ENTRY_TESTS_VIEW_ALL: "entry_tests.view_all",
   LEADS_VIEW_ALL: "leads.view_all",
   LEADS_MANAGE: "leads.manage",
+  LEADS_REASSIGN: "leads.reassign",
   ATTENDANCE_VIEW_ALL: "attendance.view_all",
   EXPENSES_VIEW_ALL: "expenses.view_all",
   EXPENSES_MANAGE: "expenses.manage",
@@ -62,6 +63,11 @@ export const STAFF_PERMISSION_CATALOG = [
     key: STAFF_PERMISSIONS.LEADS_MANAGE,
     label: "Manage leads",
     description: "Create, move, and edit leads in the sales pipeline.",
+  },
+  {
+    key: STAFF_PERMISSIONS.LEADS_REASSIGN,
+    label: "Reassign leads",
+    description: "Change the assignee on leads that already have an owner.",
   },
   {
     key: STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL,

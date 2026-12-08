@@ -130,35 +130,26 @@ async function notifyAttendanceChanges({
 
 export const listLessons = asyncHandler(async (req, res) => {
 
-  const { groupId, month } = req.query
+  const { groupId, month, sync } = req.query
 
   if (!groupId) throw ApiError.badRequest("groupId is required")
 
   const group = await assertOrgGroup(groupId, req)
 
+  const shouldSync = sync === "1" || sync === "true"
 
-
-  if (month) {
-
+  // Sync is opt-in — browsing the calendar must not write on every month change.
+  if (month && shouldSync) {
     await pruneOrphanedScheduledLessons(group, { month })
-
     await syncScheduledLessons(group, month, req)
-
   }
-
-
 
   const filter = { ...tenantFilter(req), groupId }
 
   if (month) {
-
     const { from, to } = monthRange(month)
-
     filter.date = { $gte: from, $lte: to }
-
   }
-
-
 
   const lessons = await LessonSession.find(filter).sort({ date: -1 })
 
@@ -295,8 +286,13 @@ export const updateLesson = asyncHandler(async (req, res) => {
     if (req.body.canceled === true) {
       const reason = req.body.cancelReason?.trim()
       if (!reason) throw ApiError.badRequest("Comment is required when canceling a lesson")
+      const fault = req.body.cancelFault
+      if (!["teacher", "student", "admin", "external"].includes(fault)) {
+        throw ApiError.badRequest("cancelFault is required when canceling a lesson")
+      }
       patch.canceled = true
       patch.cancelReason = reason
+      patch.cancelFault = fault
       const studentIds = await findStudentIdsInGroup(lesson.groupId)
       patch.attendance = buildAttendance(
         studentIds,
@@ -312,6 +308,7 @@ export const updateLesson = asyncHandler(async (req, res) => {
     } else {
       patch.canceled = false
       patch.cancelReason = undefined
+      patch.cancelFault = undefined
       patch.attendanceMarked = false
       const studentIds = await findStudentIdsInGroup(lesson.groupId)
       patch.attendance = buildAttendance(studentIds)
@@ -392,13 +389,21 @@ export const updateLesson = asyncHandler(async (req, res) => {
 
   patch.updatedAt = new Date()
 
+  const unset = {}
+  if (patch.canceled === false) {
+    unset.cancelReason = 1
+    unset.cancelFault = 1
+    delete patch.cancelReason
+    delete patch.cancelFault
+  }
 
+  const updateOps = Object.keys(unset).length > 0 ? { $set: patch, $unset: unset } : { $set: patch }
 
   const updated = await LessonSession.findByIdAndUpdate(
 
     lesson._id,
 
-    { $set: patch },
+    updateOps,
 
     { new: true, runValidators: true },
 

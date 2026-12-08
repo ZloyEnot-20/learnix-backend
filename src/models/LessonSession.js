@@ -28,6 +28,15 @@ const lessonSessionSchema = new mongoose.Schema(
     roomId: { type: String, ref: "Room", default: null },
     canceled: { type: Boolean, default: false },
     cancelReason: { type: String, trim: true },
+    /**
+     * Who is at fault for the cancellation.
+     * Only `teacher` reduces the conducted-lessons KPI; student/admin/external do not.
+     */
+    cancelFault: {
+      type: String,
+      enum: ["teacher", "student", "admin", "external"],
+      default: undefined,
+    },
     /** Set when teacher saves attendance for this lesson. */
     attendanceMarked: { type: Boolean, default: false },
     attendance: { type: [attendanceRecordSchema], default: [] },

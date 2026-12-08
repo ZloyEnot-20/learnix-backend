@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 const sourceEnum = z.enum(["instagram", "telegram", "website", "referral", "other"])
+const priorityEnum = z.enum(["low", "medium", "high"])
 const lossEnum = z.enum([
   "price",
   "location",
@@ -25,6 +26,7 @@ export const createLeadSchema = {
     source: sourceEnum.optional(),
     stageId: z.string().min(1).optional(),
     assigneeId: z.string().min(1).nullable().optional(),
+    priority: priorityEnum.optional(),
     estimatedValue: z.coerce.number().min(0).max(1_000_000_000).optional(),
     notes: z.string().max(4000).optional(),
   }),
@@ -40,6 +42,7 @@ export const updateLeadSchema = {
     subjectId: z.string().min(1).nullable().optional(),
     source: sourceEnum.optional(),
     assigneeId: z.string().min(1).nullable().optional(),
+    priority: priorityEnum.optional(),
     estimatedValue: z.coerce.number().min(0).max(1_000_000_000).optional(),
     notes: z.string().max(4000).optional(),
   }),
@@ -50,7 +53,7 @@ export const moveLeadSchema = {
   body: z.object({
     stageId: z.string().min(1),
     lossReason: lossEnum.optional(),
-    note: z.string().max(500).optional(),
+    note: z.string().max(2000).optional(),
   }),
 }
 
@@ -58,6 +61,21 @@ export const commentLeadSchema = {
   params: z.object({ id: z.string().min(1) }),
   body: z.object({
     text: z.string().min(1).max(2000),
+  }),
+}
+
+export const createFollowUpSchema = {
+  params: z.object({ id: z.string().min(1) }),
+  body: z.object({
+    text: z.string().min(1).max(2000),
+    dueAt: z.coerce.date(),
+  }),
+}
+
+export const cancelFollowUpSchema = {
+  params: z.object({
+    id: z.string().min(1),
+    followUpId: z.string().min(1),
   }),
 }
 

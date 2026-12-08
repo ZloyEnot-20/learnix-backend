@@ -82,6 +82,7 @@ export const login = asyncHandler(async (req, res) => {
   if (!user.login && user.email) await ensureLoginField(user)
 
   user.lastLoginAt = new Date()
+  user.lastLogoutAt = null
   await user.save()
 
   await recordAudit({
@@ -96,6 +97,31 @@ export const login = asyncHandler(async (req, res) => {
 
   const orgStatus = await orgStatusFor(user)
   res.json({ user: await authUserPayload(user), orgStatus, ...tokensFor(user) })
+})
+
+export const logout = asyncHandler(async (req, res) => {
+  if (req.user?.type === "guest" || !req.user?.id) {
+    res.json({ ok: true })
+    return
+  }
+
+  const user = await User.findById(req.user.id)
+  if (user && !user.deletedAt) {
+    user.lastLogoutAt = new Date()
+    await user.save()
+
+    await recordAudit({
+      req,
+      actor: { id: user._id, name: user.name, type: user.type },
+      action: "logout",
+      category: "auth",
+      targetType: "user",
+      targetId: user._id,
+      targetLabel: user.name,
+    })
+  }
+
+  res.json({ ok: true })
 })
 
 export const refresh = asyncHandler(async (req, res) => {

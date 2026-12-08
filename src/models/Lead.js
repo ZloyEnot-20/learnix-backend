@@ -25,6 +25,19 @@ const stageHistorySchema = new mongoose.Schema(
   { _id: false },
 )
 
+const followUpSchema = new mongoose.Schema(
+  {
+    id: { type: String, default: () => uid("lfu") },
+    text: { type: String, required: true, trim: true, maxlength: 2000 },
+    dueAt: { type: Date, required: true },
+    createdById: { type: String, required: true },
+    createdByName: { type: String, default: "" },
+    createdAt: { type: Date, default: Date.now },
+    cancelledAt: { type: Date, default: null },
+  },
+  { _id: false },
+)
+
 const leadSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("lead") },
@@ -43,11 +56,18 @@ const leadSchema = new mongoose.Schema(
     stageId: { type: String, required: true, index: true },
     lossReason: { type: String, default: null },
     assigneeId: { type: String, default: null, index: true },
+    priority: {
+      type: String,
+      enum: ["low", "medium", "high"],
+      default: "medium",
+      index: true,
+    },
     /** Expected deal / course fee for pipeline totals (education CRM). */
     estimatedValue: { type: Number, default: 0, min: 0 },
     notes: { type: String, default: "", maxlength: 4000 },
     comments: { type: [commentSchema], default: [] },
     stageHistory: { type: [stageHistorySchema], default: [] },
+    followUps: { type: [followUpSchema], default: [] },
     studentId: { type: String, default: null },
     convertedAt: { type: Date, default: null },
   },
@@ -58,6 +78,7 @@ leadSchema.index({ orgId: 1, stageId: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, assigneeId: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, source: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, phone: 1 })
+leadSchema.index({ orgId: 1, "followUps.dueAt": 1, "followUps.cancelledAt": 1 })
 
 leadSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
@@ -72,6 +93,7 @@ leadSchema.methods.toSafeJSON = function toSafeJSON() {
     stageId: this.stageId,
     lossReason: this.lossReason ?? null,
     assigneeId: this.assigneeId ?? null,
+    priority: this.priority || "medium",
     estimatedValue: Number(this.estimatedValue) || 0,
     notes: this.notes || "",
     comments: (this.comments || []).map((c) => ({
@@ -88,6 +110,15 @@ leadSchema.methods.toSafeJSON = function toSafeJSON() {
       changedByName: h.changedByName || "",
       note: h.note || "",
       at: h.at,
+    })),
+    followUps: (this.followUps || []).map((f) => ({
+      id: f.id,
+      text: f.text,
+      dueAt: f.dueAt,
+      createdById: f.createdById,
+      createdByName: f.createdByName || "",
+      createdAt: f.createdAt,
+      cancelledAt: f.cancelledAt ?? null,
     })),
     studentId: this.studentId ?? null,
     convertedAt: this.convertedAt ?? null,

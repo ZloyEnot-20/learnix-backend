@@ -1,11 +1,11 @@
 import { Subject } from "../models/Subject.js"
-import { Group } from "../models/Group.js"
 import { DEFAULT_SUBJECTS } from "../constants/defaultSubjects.js"
 
 export function subjectSummary(doc) {
   if (!doc) return null
   return {
     id: doc._id ?? doc.id,
+    key: doc.key ?? null,
     nameUz: doc.nameUz,
     nameRu: doc.nameRu,
     nameEn: doc.nameEn,
@@ -46,18 +46,6 @@ export async function getEnglishSubjectId(orgId) {
     sortOrder: 1,
   })
   return english?._id ?? null
-}
-
-export async function orgHasEnglishGroups(orgId) {
-  if (!orgId) return false
-  const englishSubjects = await Subject.find({ orgId, isEnglish: true }).select("_id").lean()
-  if (!englishSubjects.length) return false
-  const ids = englishSubjects.map((s) => s._id)
-  const count = await Group.countDocuments({
-    orgId,
-    subjectId: { $in: ids },
-  })
-  return count > 0
 }
 
 export async function loadSubjectsByIds(ids) {
