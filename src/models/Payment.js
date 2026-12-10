@@ -5,6 +5,7 @@ const paymentSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("pay") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     studentId: { type: String, ref: "User", required: true, index: true },
     groupId: { type: String, ref: "Group", required: true },
     amount: { type: Number, required: true, min: 0 },
@@ -27,6 +28,8 @@ const paymentSchema = new mongoose.Schema(
       default: "pending",
     },
     notes: { type: String },
+    /** Staff user who recorded the last payment / created the paid record */
+    createdBy: { type: String, ref: "User", default: null, index: true },
   },
   { _id: false },
 )

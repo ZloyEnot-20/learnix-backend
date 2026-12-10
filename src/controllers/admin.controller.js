@@ -1,6 +1,6 @@
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
-import { tenantFilter } from "../services/tenantScope.service.js"
+import { opsFilter, tenantFilter } from "../services/tenantScope.service.js"
 import {
   getDashboardStats,
   listTeachersOverview,
@@ -14,23 +14,28 @@ import {
   markAllAlertsRead,
 } from "../services/admin.service.js"
 
+/** Org+branch for entities that carry branchId; org-only for broadcasts/alert reads. */
+function branchAwareFilter(req) {
+  return opsFilter(req)
+}
+
 export const dashboard = asyncHandler(async (req, res) => {
-  const stats = await getDashboardStats(tenantFilter(req), req.user)
+  const stats = await getDashboardStats(branchAwareFilter(req), req.user)
   res.json(stats)
 })
 
 export const onlineUsers = asyncHandler(async (req, res) => {
-  const rows = await listOnlineUsers(tenantFilter(req))
+  const rows = await listOnlineUsers(branchAwareFilter(req))
   res.json(rows)
 })
 
 export const teachers = asyncHandler(async (req, res) => {
-  const rows = await listTeachersOverview(tenantFilter(req))
+  const rows = await listTeachersOverview(branchAwareFilter(req))
   res.json(rows)
 })
 
 export const homeworkReviewQueue = asyncHandler(async (req, res) => {
-  const rows = await listHomeworkReviewQueue(tenantFilter(req))
+  const rows = await listHomeworkReviewQueue(branchAwareFilter(req))
   res.json(rows)
 })
 
@@ -57,7 +62,8 @@ export const broadcastHistory = asyncHandler(async (req, res) => {
 })
 
 export const alerts = asyncHandler(async (req, res) => {
-  const rows = await listAdminAlerts(tenantFilter(req), req.user.id, {
+  // Alerts aggregate branch-scoped entities; read-state is org-wide.
+  const rows = await listAdminAlerts(branchAwareFilter(req), req.user.id, {
     leadOnly: shouldListLeadOnlyAlerts(req.user),
   })
   res.json(rows)

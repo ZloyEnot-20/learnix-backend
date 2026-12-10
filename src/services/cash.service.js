@@ -10,8 +10,10 @@ function monthRange(periodMonth) {
   return { from, to }
 }
 
-async function monthSummary(orgId, periodMonth) {
-  const payments = await Payment.find({ orgId })
+async function monthSummary(orgId, periodMonth, branchId = null) {
+  const paymentFilter = { orgId }
+  if (branchId) paymentFilter.branchId = branchId
+  const payments = await Payment.find(paymentFilter)
   const inPeriod = payments.filter((p) => paymentPeriodMonth(p) === periodMonth)
 
   let expected = 0
@@ -29,25 +31,38 @@ async function monthSummary(orgId, periodMonth) {
   }
 
   const { from, to } = monthRange(periodMonth)
-  const expenses = await Expense.find({
+  const expenseFilter = {
     orgId,
     date: { $gte: from, $lt: to },
-    kind: { $ne: "income" },
-  })
-  const spent = expenses.reduce((sum, e) => sum + (e.amount || 0), 0)
+  }
+  if (branchId) expenseFilter.branchId = branchId
+  const ledgerEntries = await Expense.find(expenseFilter)
+  let spent = 0
+  let miscIncome = 0
+  for (const entry of ledgerEntries) {
+    if (entry.kind === "income") {
+      miscIncome += entry.amount || 0
+      const method =
+        entry.method && byMethod[entry.method] !== undefined ? entry.method : "cash"
+      byMethod[method] += entry.amount || 0
+    } else {
+      spent += entry.amount || 0
+    }
+  }
+  const receivedTotal = received + miscIncome
 
   return {
     periodMonth,
     expected,
-    received,
+    received: receivedTotal,
     spent,
-    remaining: received - spent,
+    remaining: receivedTotal - spent,
     byMethod,
   }
 }
 
-export async function getCashSummary(orgId, periodMonth) {
-  const current = await monthSummary(orgId, periodMonth)
-  const previous = await monthSummary(orgId, previousPeriodMonth(periodMonth))
+export async function getCashSummary(orgId, periodMonth, branchId = null) {
+  const current = await monthSummary(orgId, periodMonth, branchId)
+  const previous = await monthSummary(orgId, previousPeriodMonth(periodMonth), branchId)
   return { current, previous }
 }

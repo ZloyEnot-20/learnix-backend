@@ -5,6 +5,7 @@ const homeworkSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("hw") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, default: "", trim: true },
     /**

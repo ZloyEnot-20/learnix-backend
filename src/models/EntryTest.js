@@ -12,6 +12,8 @@ const entryTestSchema = new mongoose.Schema(
 
     orgId: { type: String, required: true, index: true },
 
+    branchId: { type: String, ref: "Branch", default: null, index: true },
+
     /** Always references a User with type `student` — profile data lives on User. */
 
     studentId: { type: String, ref: "User", required: true, index: true },

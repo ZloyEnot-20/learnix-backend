@@ -16,9 +16,9 @@ import {
 
   assertTenantDoc,
 
-  tenantFilter,
+  opsFilter,
 
-  withOrgId,
+  withOpsIds,
 
 } from "../services/tenantScope.service.js"
 
@@ -144,7 +144,7 @@ export const listLessons = asyncHandler(async (req, res) => {
     await syncScheduledLessons(group, month, req)
   }
 
-  const filter = { ...tenantFilter(req), groupId }
+  const filter = { ...opsFilter(req), groupId }
 
   if (month) {
     const { from, to } = monthRange(month)
@@ -211,7 +211,7 @@ export const createLesson = asyncHandler(async (req, res) => {
 
   const lesson = await LessonSession.create(
 
-    withOrgId(req, {
+    withOpsIds(req, {
 
       groupId: group._id,
 

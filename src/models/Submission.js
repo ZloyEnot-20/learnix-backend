@@ -133,6 +133,7 @@ const submissionSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("sub") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     homeworkId: { type: String, ref: "Homework", required: true, index: true },
     studentId: { type: String, ref: "User", required: true, index: true },
     /** Denormalized from Homework for reports (exercise slug or subject). */

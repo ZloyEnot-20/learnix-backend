@@ -41,8 +41,8 @@ import {
   assertOrgGroup,
   assertStudentInOrg,
   resolveOrgId,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import { assertCanAddStudent } from "../services/orgLimits.service.js"
 import { assertSelectableGroup, studentListFilter } from "../services/group.service.js"
@@ -101,7 +101,7 @@ export const createStudent = asyncHandler(async (req, res) => {
   const plainPassword = generatePassword()
   const passwordHash = await hashPassword(plainPassword)
 
-  const userPayload = withOrgId(req, {
+  const userPayload = withOpsIds(req, {
     login: normalizedLogin,
     name: name.trim(),
     phone: phone?.trim() || undefined,
@@ -357,7 +357,7 @@ export const unblockStudent = asyncHandler(async (req, res) => {
   const student = await User.findOne({
     _id: req.params.id,
     type: "student",
-    ...tenantFilter(req),
+    ...opsFilter(req),
   })
   if (!student) throw ApiError.notFound("Student not found")
   if (isStudentActive(student)) {

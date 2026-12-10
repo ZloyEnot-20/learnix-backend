@@ -470,6 +470,7 @@ export const recordPaymentSchema = {
     paidAmount: z.number().positive().optional(),
     method: z.enum(["cash", "card", "transfer"]).optional(),
     paidDate: z.coerce.date().optional(),
+    notes: z.string().max(500).optional(),
   }),
 }
 /** Batch finance summaries: ?ids=id1,id2,... (max 200). */

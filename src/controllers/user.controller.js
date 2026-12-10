@@ -9,8 +9,8 @@ import { generatePassword, normalizeLogin } from "../utils/login.js"
 import { recordAudit } from "../services/audit.service.js"
 import {
   resolveOrgId,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import { assertCanAddTeacher } from "../services/orgLimits.service.js"
 import {
@@ -58,7 +58,7 @@ async function clearTeacherFromGroups(teacherId) {
 }
 
 async function findStaffById(id, req) {
-  const filter = { _id: id, type: { $in: STAFF_TYPES }, ...tenantFilter(req) }
+  const filter = { _id: id, type: { $in: STAFF_TYPES }, ...opsFilter(req) }
   const user = await User.findOne(filter)
   if (!user) return null
   if (!user.login && user.email) await ensureLoginField(user)
@@ -88,7 +88,7 @@ function resolveCreateRoleKey(body, actorType) {
 
 export const listUsers = asyncHandler(async (req, res) => {
   const types = manageableTypes(req.user.type)
-  const users = await User.find({ type: { $in: types }, ...tenantFilter(req) }).sort({
+  const users = await User.find({ type: { $in: types }, ...opsFilter(req) }).sort({
     createdAt: -1,
   })
   for (const u of users) {
@@ -189,7 +189,7 @@ export const createUser = asyncHandler(async (req, res) => {
       : roleDoc?.teachesDefault === true || type === USER_TYPES.TEACHER
 
   const user = await User.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       login: normalizedLogin,
       name: name.trim(),
       email: email?.trim().toLowerCase() || undefined,

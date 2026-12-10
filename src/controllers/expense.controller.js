@@ -3,7 +3,7 @@ import { ExpenseCategory } from "../models/ExpenseCategory.js"
 import { User } from "../models/User.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
-import { tenantFilter, withOrgId } from "../services/tenantScope.service.js"
+import { tenantFilter, opsFilter, withOrgId, withOpsIds } from "../services/tenantScope.service.js"
 import {
   ensureOrgExpenseCategories,
   listExpenses,
@@ -127,6 +127,7 @@ export const listOrgExpenses = asyncHandler(async (req, res) => {
     await listExpenses(orgId, {
       periodMonth,
       categoryId: req.query.categoryId || undefined,
+      branchId: req.branchId || undefined,
     }),
   )
 })
@@ -153,15 +154,19 @@ export const createExpense = asyncHandler(async (req, res) => {
   if (Number.isNaN(date.getTime())) throw ApiError.badRequest("Invalid date")
 
   const kind = req.body.kind === "income" ? "income" : "expense"
+  const comment = String(req.body.comment ?? "").trim()
+  if (kind === "income" && !comment) {
+    throw ApiError.badRequest("Comment is required for other income")
+  }
 
   const expense = await Expense.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       amount,
       kind,
       categoryId: category._id,
       date,
       method,
-      comment: req.body.comment?.trim() || undefined,
+      comment: comment || undefined,
       createdBy: req.user.id,
     }),
   )
@@ -188,7 +193,7 @@ export const updateExpense = asyncHandler(async (req, res) => {
   const orgId = req.user.orgId
   if (!orgId) throw ApiError.badRequest("Organization required")
 
-  const expense = await Expense.findOne({ ...tenantFilter(req), _id: req.params.id })
+  const expense = await Expense.findOne({ ...opsFilter(req), _id: req.params.id })
   if (!expense) throw ApiError.notFound("Expense not found")
 
   if (req.body.amount !== undefined) {
@@ -234,6 +239,11 @@ export const updateExpense = asyncHandler(async (req, res) => {
     expense.kind = req.body.kind === "income" ? "income" : "expense"
   }
 
+  const nextKind = expense.kind === "income" ? "income" : "expense"
+  if (nextKind === "income" && !String(expense.comment ?? "").trim()) {
+    throw ApiError.badRequest("Comment is required for other income")
+  }
+
   await expense.save()
 
   await recordAudit({
@@ -260,7 +270,7 @@ export const deleteExpense = asyncHandler(async (req, res) => {
   const orgId = req.user.orgId
   if (!orgId) throw ApiError.badRequest("Organization required")
 
-  const expense = await Expense.findOne({ ...tenantFilter(req), _id: req.params.id })
+  const expense = await Expense.findOne({ ...opsFilter(req), _id: req.params.id })
   if (!expense) throw ApiError.notFound("Expense not found")
 
   await expense.deleteOne()
@@ -285,7 +295,7 @@ export const cashSummary = asyncHandler(async (req, res) => {
   if (!/^\d{4}-\d{2}$/.test(periodMonth)) {
     throw ApiError.badRequest("month query must be YYYY-MM")
   }
-  res.json(await getCashSummary(orgId, periodMonth))
+  res.json(await getCashSummary(orgId, periodMonth, req.branchId || null))
 })
 
 // Re-export middleware helper for routes that want expenses permission

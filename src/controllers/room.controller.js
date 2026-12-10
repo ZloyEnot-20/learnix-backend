@@ -1,7 +1,7 @@
 import { Room } from "../models/Room.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
-import { tenantFilter, withOrgId } from "../services/tenantScope.service.js"
+import { opsFilter, withOpsIds } from "../services/tenantScope.service.js"
 import { isAdminType } from "../constants/userTypes.js"
 
 function normalizeCapacity(value) {
@@ -20,7 +20,7 @@ export const listRooms = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("Organization required")
   }
 
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   const includeArchived = req.query.all === "1" || req.query.all === "true"
   if (!includeArchived) filter.archived = { $ne: true }
 
@@ -38,7 +38,7 @@ export const createRoom = asyncHandler(async (req, res) => {
 
   const capacity = normalizeCapacity(req.body.capacity)
   const room = await Room.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       name,
       capacity: capacity === undefined ? null : capacity,
       archived: false,
@@ -49,7 +49,7 @@ export const createRoom = asyncHandler(async (req, res) => {
 
 export const updateRoom = asyncHandler(async (req, res) => {
   if (!isAdminType(req.user.type)) throw ApiError.forbidden()
-  const room = await Room.findOne({ _id: req.params.id, ...tenantFilter(req) })
+  const room = await Room.findOne({ _id: req.params.id, ...opsFilter(req) })
   if (!room) throw ApiError.notFound("Room not found")
 
   if (req.body.name !== undefined) {

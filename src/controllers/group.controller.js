@@ -21,8 +21,8 @@ import { recordAudit } from "../services/audit.service.js"
 import {
   assertOrgGroup,
   assertTenantDoc,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import { USER_TYPES } from "../constants/userTypes.js"
 import {
@@ -91,7 +91,7 @@ export const groupAttendanceSummaries = asyncHandler(async (req, res) => {
   const { from: fromUtc } = monthRange(fromMonth)
   const asOf = orgTodayDateString()
   const toUtc = new Date(`${asOf}T23:59:59.999Z`)
-  const orgFilter = tenantFilter(req)
+  const orgFilter = opsFilter(req)
 
   const [students, lessons] = await Promise.all([
     User.find({
@@ -219,7 +219,7 @@ export const getGroupWorkspace = asyncHandler(async (req, res) => {
 
   const { from: rangeFrom } = monthRange(from)
   const { to: rangeTo } = monthRange(to)
-  const scope = tenantFilter(req)
+  const scope = opsFilter(req)
 
   const [payments, lessonDocs] = await Promise.all([
     Payment.find({ groupId: group._id, ...scope }).sort({ dueDate: -1 }),
@@ -288,7 +288,7 @@ export const createGroup = asyncHandler(async (req, res) => {
   assertNoConflicts(conflicts, confirmConflicts === true)
 
   const group = await Group.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       ...body,
       teacherId,
       subjectId,

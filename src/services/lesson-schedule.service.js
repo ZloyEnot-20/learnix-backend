@@ -1,6 +1,6 @@
 import { LessonSession } from "../models/LessonSession.js"
 import { findStudentIdsInGroup } from "./group.service.js"
-import { withOrgId } from "./tenantScope.service.js"
+import { withOpsIds } from "./tenantScope.service.js"
 
 export function formatDateOnly(date) {
   const d = new Date(date)
@@ -142,11 +142,12 @@ export async function syncScheduledLessons(group, month, req) {
     const key = formatDateOnly(date)
     if (existingDates.has(key)) continue
     toCreate.push(
-      withOrgId(req, {
+      withOpsIds(req, {
         groupId: group._id,
         date,
         fromSchedule: true,
         attendance: buildAttendance(studentIds),
+        branchId: group.branchId || undefined,
       }),
     )
     existingDates.add(key)

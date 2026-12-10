@@ -2,7 +2,7 @@ import { Group } from "../models/Group.js"
 import { User } from "../models/User.js"
 import { ApiError } from "../utils/ApiError.js"
 import { USER_TYPES } from "../constants/userTypes.js"
-import { tenantFilter } from "./tenantScope.service.js"
+import { opsFilter } from "./tenantScope.service.js"
 import { hasStaffPermission } from "./permissions.service.js"
 import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
 import { loadSubjectsByIds, subjectSummary } from "./subject.service.js"
@@ -23,7 +23,7 @@ export function assertSelectableGroup(group) {
 
 /** List filter: teachers only see groups assigned to them (unless granted view_all). */
 export function groupListFilter(req) {
-  const filter = tenantFilter(req)
+  const filter = opsFilter(req)
   if (
     req.user?.type === USER_TYPES.TEACHER &&
     !hasStaffPermission(req, STAFF_PERMISSIONS.GROUPS_VIEW_ALL)
@@ -34,7 +34,7 @@ export function groupListFilter(req) {
 }
 
 function teacherOwnGroupFilter(req) {
-  return { ...tenantFilter(req), teacherId: req.user.id }
+  return { ...opsFilter(req), teacherId: req.user.id }
 }
 
 /** Group ids assigned to the current teacher. */
@@ -62,7 +62,7 @@ export async function teacherGroupIds(req) {
 
 /** Mongo filter for student lists: teachers only see students in their groups. */
 export async function studentListFilter(req) {
-  const filter = { type: "student", ...tenantFilter(req) }
+  const filter = { type: "student", ...opsFilter(req) }
   if (req.user?.type === USER_TYPES.TEACHER) {
     if (hasStaffPermission(req, STAFF_PERMISSIONS.STUDENTS_VIEW_ALL)) return filter
     const groupIds = await teacherOwnGroupIds(req)
@@ -99,7 +99,7 @@ export async function resolveGroupTeacherId(req, bodyTeacherId) {
   const teacher = await User.findOne({
     _id: bodyTeacherId,
     type: USER_TYPES.TEACHER,
-    ...tenantFilter(req),
+    ...opsFilter(req),
   })
   if (!teacher) {
     throw ApiError.badRequest("Teacher not found in your organization")
@@ -114,7 +114,7 @@ export async function assertValidTeacherId(req, teacherId) {
   const teacher = await User.findOne({
     _id: teacherId,
     type: USER_TYPES.TEACHER,
-    ...tenantFilter(req),
+    ...opsFilter(req),
   })
   if (!teacher) {
     throw ApiError.badRequest("Teacher not found in your organization")

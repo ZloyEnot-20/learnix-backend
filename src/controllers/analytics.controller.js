@@ -18,7 +18,7 @@ import {
 } from "../services/vocabulary-progress.service.js"
 import { applyStudentPointsDelta, recomputeLearnGamification } from "../services/gamification.service.js"
 import { POINTS } from "../config/level-thresholds.js"
-import { assertStudentInOrg, tenantFilter } from "../services/tenantScope.service.js"
+import { assertStudentInOrg, opsFilter, tenantFilter } from "../services/tenantScope.service.js"
 import { isStaffType } from "../constants/userTypes.js"
 import { scheduleRecomputeStudentLanguageProfile } from "../services/languageProfileQueue.js"
 
@@ -204,7 +204,7 @@ export const listActivity = asyncHandler(async (req, res) => {
     await assertStudentInOrg(studentId, req)
   }
 
-  const filter = { studentId, ...tenantFilter(req) }
+  const filter = { studentId, ...opsFilter(req) }
   if (req.query.category && req.query.category !== "all") filter.category = req.query.category
   if (req.query.eventType && req.query.eventType !== "all") filter.eventType = req.query.eventType
 
@@ -237,6 +237,7 @@ export const studentSummary = asyncHandler(async (req, res) => {
 
 /** Aggregate events into a topic → subtopic → exercise tree. */
 export const topicStats = asyncHandler(async (req, res) => {
+  // ExerciseEvent is org-scoped (no branchId); filter via student when needed.
   const filter = { ...tenantFilter(req) }
   if (req.user.type === "student") {
     filter.studentId = req.user.id
@@ -317,6 +318,6 @@ export const exerciseStats = asyncHandler(async (req, res) => {
   if (!isStaffType(req.user.type)) {
     throw ApiError.forbidden("Staff access required")
   }
-  const stats = await buildExerciseStats(tenantFilter(req))
+  const stats = await buildExerciseStats(opsFilter(req))
   res.json(stats)
 })

@@ -20,7 +20,7 @@ import {
   assertStudentInOrg,
   assertTenantDoc,
   resolveOrgId,
-  tenantFilter,
+  opsFilter,
 } from "../services/tenantScope.service.js"
 import { registerEntryTestCandidate } from "../services/entryTestCandidate.service.js"
 import { resourceGroupIds } from "../services/group.service.js"
@@ -61,7 +61,7 @@ async function assertPhoneEntryTest(id, phone) {
 }
 
 export const listEntryTests = asyncHandler(async (req, res) => {
-  const filter = tenantFilter(req)
+  const filter = opsFilter(req)
   const source = req.query.source
   if (source === "phone") {
     filter.source = "phone"
@@ -73,7 +73,7 @@ export const listEntryTests = asyncHandler(async (req, res) => {
     const students = await User.find({
       type: "student",
       groupId: { $in: groupIds },
-      ...tenantFilter(req),
+      ...opsFilter(req),
     })
       .select("_id")
       .lean()

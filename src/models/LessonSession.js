@@ -17,6 +17,7 @@ const lessonSessionSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("lsn") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     groupId: { type: String, ref: "Group", required: true, index: true },
     /** Calendar date stored at UTC midnight (YYYY-MM-DD from client). */
     date: { type: Date, required: true },

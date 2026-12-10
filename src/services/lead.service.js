@@ -16,7 +16,14 @@ import { User } from "../models/User.js"
 import { ApiError } from "../utils/ApiError.js"
 import { hasStaffPermission } from "./permissions.service.js"
 import { hasRbacPermission } from "./rbac.service.js"
-import { assertTenantDoc, tenantFilter, withOrgId } from "./tenantScope.service.js"
+import {
+  assertTenantDoc,
+  assertOpsDoc,
+  tenantFilter,
+  opsFilter,
+  withOrgId,
+  withOpsIds,
+} from "./tenantScope.service.js"
 
 const LEAD_NAME_MAX = 120
 const TRAILING_LEAD_NUMBER_RE = /\s*#\d+\s*$/
@@ -318,7 +325,7 @@ function parseCreatedAtBound(value, edge) {
 }
 
 function buildLeadFilter(req, query = {}) {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   if (query.stageId) filter.stageId = query.stageId
   if (query.source && LEAD_SOURCES.includes(query.source)) filter.source = query.source
   if (query.assigneeId) filter.assigneeId = query.assigneeId
@@ -433,7 +440,7 @@ export async function listBoard(req, query = {}) {
 }
 
 export async function getLead(req, id) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
   return lead.toSafeJSON()
 }
@@ -448,7 +455,7 @@ export async function createLead(req, input) {
   const number = await allocateLeadNumber(orgId)
   const name = nameWithLeadNumber(baseLeadName(input.name), number)
   const lead = await Lead.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       number,
       name,
       phone: String(input.phone).trim(),
@@ -478,7 +485,7 @@ export async function createLead(req, input) {
 }
 
 export async function updateLead(req, id, input) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
 
   if (input.name != null) lead.name = String(input.name).trim()
@@ -517,7 +524,7 @@ export async function updateLead(req, id, input) {
 }
 
 export async function moveLead(req, id, { stageId, lossReason, note }) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
 
   const stage = await assertTenantDoc(LeadStage, stageId, req)
@@ -571,7 +578,7 @@ export async function moveLead(req, id, { stageId, lossReason, note }) {
  * move it into the "Need to contact" column.
  */
 export async function assignLeadToMe(req, id) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
 
   const { orgId } = tenantFilter(req)
@@ -610,7 +617,7 @@ export async function assignLeadToMe(req, id) {
 }
 
 export async function addComment(req, id, text) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
   const trimmed = String(text || "").trim()
   if (!trimmed) throw ApiError.badRequest("Comment text is required")
@@ -626,7 +633,7 @@ export async function addComment(req, id, text) {
 }
 
 export async function addFollowUp(req, id, { text, dueAt }) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
   const trimmed = String(text || "").trim()
   if (!trimmed) throw ApiError.badRequest("Follow-up text is required")
@@ -656,7 +663,7 @@ export async function addFollowUp(req, id, { text, dueAt }) {
 }
 
 export async function cancelFollowUp(req, id, followUpId) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
   const fu = (lead.followUps || []).find((f) => f.id === followUpId)
   if (!fu) throw ApiError.notFound("Follow-up not found")
@@ -667,7 +674,7 @@ export async function cancelFollowUp(req, id, followUpId) {
 }
 
 export async function deleteLead(req, id) {
-  const lead = await assertTenantDoc(Lead, id, req)
+  const lead = await assertOpsDoc(Lead, id, req)
   if (!lead) throw ApiError.notFound("Lead not found")
   await lead.deleteOne()
   return { ok: true }
@@ -683,7 +690,7 @@ export function leadMeta() {
 /** Staff who can be assigned to leads (admins + teachers in org). */
 export async function listAssignees(req) {
   const filter = {
-    ...tenantFilter(req),
+    ...opsFilter(req),
     type: { $in: ["admin", "teacher"] },
   }
   const users = await User.find(filter).sort({ name: 1 }).select("_id name type avatarUrl")

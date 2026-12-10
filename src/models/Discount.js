@@ -5,6 +5,7 @@ const discountSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("dsc") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     studentId: { type: String, ref: "User", required: true, index: true },
     groupId: { type: String, ref: "Group", required: true, index: true },
     /** percent | amount */
@@ -21,10 +22,12 @@ const discountSchema = new mongoose.Schema(
 )
 
 discountSchema.index({ orgId: 1, studentId: 1, groupId: 1, active: 1 })
+discountSchema.index({ orgId: 1, branchId: 1, active: 1 })
 
 discountSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
     id: this._id,
+    branchId: this.branchId ?? null,
     studentId: this.studentId,
     groupId: this.groupId,
     type: this.type,

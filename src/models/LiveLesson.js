@@ -41,6 +41,7 @@ const liveLessonSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("live") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     groupId: { type: String, ref: "Group", required: true, index: true },
     bookId: { type: String, required: true },
     teacherId: { type: String, ref: "User", required: true },

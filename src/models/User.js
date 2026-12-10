@@ -26,6 +26,9 @@ const userSchema = new mongoose.Schema(
 
     orgId: { type: String, index: true, default: null },
 
+    /** Home branch / filial for staff and students (nullable until backfill). */
+    branchId: { type: String, ref: "Branch", default: null, index: true },
+
     login: { type: String, lowercase: true, trim: true },
 
     email: { type: String, lowercase: true, trim: true },

@@ -16,8 +16,8 @@ import {
   assertOrgGroup,
   assertTenantDoc,
   resolveOrgId,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import { findStudentIdsInGroup, assertSelectableGroup, resourceGroupIds } from "../services/group.service.js"
 import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
@@ -179,7 +179,7 @@ function aggregateScore(stepResults) {
 }
 
 export const listControlWorks = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   const groupIds = await resourceGroupIds(req, STAFF_PERMISSIONS.CONTROL_WORKS_VIEW_ALL)
   if (groupIds !== null) filter.groupId = { $in: groupIds }
   const items = await ControlWork.find(filter).sort({ createdAt: -1 })
@@ -203,7 +203,7 @@ export const createControlWork = asyncHandler(async (req, res) => {
 
   const group = assertSelectableGroup(await assertOrgGroup(groupId, req))
   const cw = await ControlWork.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       title,
       description: description ?? "",
       groupId,
@@ -259,7 +259,7 @@ export const createControlWork = asyncHandler(async (req, res) => {
 export const deleteControlWork = asyncHandler(async (req, res) => {
   const cw = await assertTenantDoc(ControlWork, req.params.id, req)
   await ControlWork.findByIdAndDelete(cw._id)
-  await ControlWorkSubmission.deleteMany({ controlWorkId: cw._id, ...tenantFilter(req) })
+  await ControlWorkSubmission.deleteMany({ controlWorkId: cw._id, ...opsFilter(req) })
 
   await recordAudit({
     req,
@@ -274,7 +274,7 @@ export const deleteControlWork = asyncHandler(async (req, res) => {
 })
 
 export const listControlWorkSubmissions = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   if (req.query.controlWorkId) filter.controlWorkId = req.query.controlWorkId
   if (req.query.studentId) filter.studentId = req.query.studentId
   const subs = await ControlWorkSubmission.find(filter)

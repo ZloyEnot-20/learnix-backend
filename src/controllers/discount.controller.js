@@ -2,7 +2,13 @@ import { Discount } from "../models/Discount.js"
 import { DiscountReason } from "../models/DiscountReason.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
-import { tenantFilter, withOrgId, assertOrgGroup } from "../services/tenantScope.service.js"
+import {
+  tenantFilter,
+  opsFilter,
+  withOrgId,
+  withOpsIds,
+  assertOrgGroup,
+} from "../services/tenantScope.service.js"
 import {
   ensureOrgDiscountReasons,
   discountReportForMonth,
@@ -32,7 +38,7 @@ export const createDiscountReason = asyncHandler(async (req, res) => {
 })
 
 export const listDiscounts = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req), active: { $ne: false } }
+  const filter = { ...opsFilter(req), active: { $ne: false } }
   if (req.query.studentId) filter.studentId = req.query.studentId
   if (req.query.groupId) filter.groupId = req.query.groupId
   const discounts = await Discount.find(filter).sort({ createdAt: -1 })
@@ -60,7 +66,7 @@ export const createDiscount = asyncHandler(async (req, res) => {
   if (toMonth && !/^\d{4}-\d{2}$/.test(toMonth)) throw ApiError.badRequest("toMonth must be YYYY-MM")
 
   const discount = await Discount.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       studentId,
       groupId,
       type,
@@ -87,7 +93,7 @@ export const createDiscount = asyncHandler(async (req, res) => {
 
 export const updateDiscount = asyncHandler(async (req, res) => {
   if (!isAdminType(req.user.type)) throw ApiError.forbidden()
-  const discount = await Discount.findOne({ _id: req.params.id, ...tenantFilter(req) })
+  const discount = await Discount.findOne({ _id: req.params.id, ...opsFilter(req) })
   if (!discount) throw ApiError.notFound("Discount not found")
 
   const { type, value, reasonId, fromMonth, toMonth, active } = req.body

@@ -9,6 +9,7 @@ const studentActivitySchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("act") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     studentId: { type: String, ref: "User", required: true, index: true },
     eventType: { type: String, required: true, index: true },
     category: { type: String, required: true, index: true },

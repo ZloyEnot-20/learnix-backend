@@ -1,6 +1,6 @@
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
-import { assertOrgGroup, assertTenantDoc, withOrgId } from "../services/tenantScope.service.js"
+import { assertOrgGroup, assertTenantDoc, withOpsIds } from "../services/tenantScope.service.js"
 import { assertSelectableGroup, findStudentIdsInGroup } from "../services/group.service.js"
 import { isStaffType } from "../constants/userTypes.js"
 import * as bookService from "../services/book.service.js"
@@ -64,9 +64,10 @@ export const getBookUnit = asyncHandler(async (req, res) => {
 
 /** Teacher: org catalog of open + finished live lessons. */
 export const listLiveLessons = asyncHandler(async (req, res) => {
-  const { orgId } = withOrgId(req)
+  const { orgId, branchId } = withOpsIds(req)
   const data = await liveLessonService.listSessions(orgId, {
     limit: req.query.limit,
+    branchId: branchId || null,
   })
   res.json(data)
 })
@@ -74,10 +75,11 @@ export const listLiveLessons = asyncHandler(async (req, res) => {
 export const createLiveLesson = asyncHandler(async (req, res) => {
   const { groupId, bookId, unitNumber } = req.body
   const group = assertSelectableGroup(await assertOrgGroup(groupId, req))
-  const { orgId } = withOrgId(req)
+  const { orgId, branchId } = withOpsIds(req)
 
   const session = await liveLessonService.createSession({
     orgId,
+    branchId: branchId || group.branchId || null,
     groupId: group._id,
     bookId: bookId || bookService.BOOK_ID,
     teacherId: req.user.id,

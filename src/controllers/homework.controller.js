@@ -20,8 +20,8 @@ import {
   assertTenantDoc,
   findOrgGroup,
   resolveOrgId,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import { findStudentIdsInGroup, serializeGroupDoc, assertSelectableGroup, resourceGroupIds } from "../services/group.service.js"
 import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
@@ -234,7 +234,7 @@ async function failForCheating(sub, homeworkId, studentId, reason, at = new Date
 }
 
 export const listHomework = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   const groupIds = await resourceGroupIds(req, STAFF_PERMISSIONS.HOMEWORK_VIEW_ALL)
   if (groupIds !== null) filter.groupId = { $in: groupIds }
   const homework = await Homework.find(filter).sort({ createdAt: -1 })
@@ -269,7 +269,7 @@ export const getHomeworkDetails = asyncHandler(async (req, res) => {
   const group = await assertOrgGroup(homework.groupId, req)
 
   const orgId = resolveOrgId(req)
-  const submissionFilter = { homeworkId: homework._id, ...tenantFilter(req) }
+  const submissionFilter = { homeworkId: homework._id, ...opsFilter(req) }
   const submissions = await Submission.find(submissionFilter)
   const studentIds = await findStudentIdsInGroup(group._id, orgId)
   const students = studentIds.length
@@ -311,7 +311,7 @@ export const createHomework = asyncHandler(async (req, res) => {
   const curriculumSubjectId =
     req.body.curriculumSubjectId || group.subjectId || undefined
   const hw = await Homework.create(
-    withOrgId(req, {
+    withOpsIds(req, {
       ...req.body,
       curriculumSubjectId,
       // Mastery retries only for grammar/vocabulary — never IELTS, speaking, podcast.
@@ -329,6 +329,7 @@ export const createHomework = asyncHandler(async (req, res) => {
     const assignedAt = new Date()
     const docs = studentIds.map((studentId) => ({
       orgId: group.orgId,
+      branchId: hw.branchId || group.branchId || null,
       homeworkId: hw._id,
       studentId,
       ...topicDefaults,
@@ -386,7 +387,7 @@ export const deleteHomework = asyncHandler(async (req, res) => {
   const group = await findOrgGroup(hw.groupId, req)
   if (!group) throw ApiError.forbidden("Homework not found in your organization")
   await Homework.findByIdAndDelete(hw._id)
-  await Submission.deleteMany({ homeworkId: hw._id, ...tenantFilter(req) })
+  await Submission.deleteMany({ homeworkId: hw._id, ...opsFilter(req) })
 
   await recordAudit({
     req,
@@ -401,7 +402,7 @@ export const deleteHomework = asyncHandler(async (req, res) => {
 })
 
 export const listSubmissions = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   if (req.query.homeworkId) filter.homeworkId = req.query.homeworkId
   if (req.query.studentId) filter.studentId = req.query.studentId
   const subs = await Submission.find(filter)
@@ -419,7 +420,7 @@ export const listSubmissions = asyncHandler(async (req, res) => {
 
 /** Homework check dashboard — assignments + all student records from Submission. */
 export const homeworkCheck = asyncHandler(async (req, res) => {
-  const filter = tenantFilter(req)
+  const filter = opsFilter(req)
   const [assignments, records] = await Promise.all([
     Homework.find(filter).sort({ createdAt: -1 }),
     Submission.find(filter).sort({ assignedAt: -1 }),
@@ -744,6 +745,7 @@ export const recordHomeworkEntry = asyncHandler(async (req, res) => {
     const defaults = await submissionTopicDefaults(hw)
     sub = await Submission.create({
       orgId,
+      branchId: hw.branchId || null,
       homeworkId,
       studentId,
       ...defaults,
@@ -794,6 +796,7 @@ export const startHomework = asyncHandler(async (req, res) => {
     const defaults = await submissionTopicDefaults(hw)
     sub = await Submission.create({
       orgId,
+      branchId: hw.branchId || null,
       homeworkId,
       studentId,
       ...defaults,
@@ -940,7 +943,8 @@ export const reportViolation = asyncHandler(async (req, res) => {
       action: "warn",
       pauseUsed: false,
       submission: await Submission.create({
-        orgId,
+      orgId,
+      branchId: hw.branchId || null,
         homeworkId,
         studentId,
         ...defaults,
@@ -1063,6 +1067,7 @@ export const recordAttempt = asyncHandler(async (req, res) => {
     const attempts = mastery ? [attempt] : undefined
     result = await Submission.create({
       orgId,
+      branchId: hw.branchId || null,
       homeworkId,
       studentId,
       ...topicDefaults,

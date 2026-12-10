@@ -36,8 +36,9 @@ function monthRange(periodMonth) {
   return { from, to }
 }
 
-export async function listExpenses(orgId, { periodMonth, categoryId } = {}) {
+export async function listExpenses(orgId, { periodMonth, categoryId, branchId } = {}) {
   const filter = { orgId }
+  if (branchId) filter.branchId = branchId
   if (periodMonth) {
     const { from, to } = monthRange(periodMonth)
     filter.date = { $gte: from, $lt: to }

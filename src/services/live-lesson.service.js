@@ -201,11 +201,13 @@ export async function getActiveForStudent(studentId) {
 /**
  * Org-scoped lesson catalog for teachers: open rooms first, then finished history.
  */
-export async function listSessions(orgId, { limit = 40 } = {}) {
+export async function listSessions(orgId, { limit = 40, branchId = null } = {}) {
   if (!orgId) throw ApiError.forbidden("Organization context required")
   const capped = Math.min(Math.max(Number(limit) || 40, 1), 100)
 
-  const rows = await LiveLesson.find({ orgId: String(orgId) })
+  const filter = { orgId: String(orgId) }
+  if (branchId) filter.branchId = branchId
+  const rows = await LiveLesson.find(filter)
     .sort({ updatedAt: -1 })
     .limit(capped)
     .select(
@@ -274,7 +276,7 @@ async function finishOpenSessionsForGroup(groupId, orgId) {
   )
 }
 
-export async function createSession({ orgId, groupId, bookId, teacherId, unitNumber }) {
+export async function createSession({ orgId, groupId, bookId, teacherId, unitNumber, branchId = null }) {
   if (!orgId) throw ApiError.forbidden("Organization context required")
   if (!groupId) throw ApiError.badRequest("groupId is required")
   if (!bookId) throw ApiError.badRequest("bookId is required")
@@ -313,6 +315,7 @@ export async function createSession({ orgId, groupId, bookId, teacherId, unitNum
 
   const session = await LiveLesson.create({
     orgId,
+    branchId: branchId || null,
     groupId,
     bookId,
     teacherId,

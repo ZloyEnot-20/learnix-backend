@@ -5,6 +5,7 @@ const expenseSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("exp") },
     orgId: { type: String, required: true, index: true },
+    branchId: { type: String, ref: "Branch", default: null, index: true },
     amount: { type: Number, required: true, min: 0 },
     /** expense = outflow, income = misc inflow (tuition stays on Payment) */
     kind: {
@@ -27,10 +28,12 @@ const expenseSchema = new mongoose.Schema(
 )
 
 expenseSchema.index({ orgId: 1, date: -1 })
+expenseSchema.index({ orgId: 1, branchId: 1, date: -1 })
 
 expenseSchema.methods.toSafeJSON = function toSafeJSON(extra = {}) {
   return {
     id: this._id,
+    branchId: this.branchId ?? null,
     amount: this.amount,
     kind: this.kind === "income" ? "income" : "expense",
     categoryId: this.categoryId,

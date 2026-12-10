@@ -13,8 +13,8 @@ import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
 import {
   assertOrgGroup,
   assertTenantDoc,
-  tenantFilter,
-  withOrgId,
+  opsFilter,
+  withOpsIds,
 } from "../services/tenantScope.service.js"
 import {
   paymentPeriodMonth,
@@ -22,6 +22,30 @@ import {
 } from "../services/invoice.service.js"
 import { computeExpectedInvoiceAmount } from "../services/discount.service.js"
 import { notify } from "../services/notification.service.js"
+
+function tuitionPaymentComment(studentName) {
+  const name = String(studentName ?? "").trim()
+  return name ? `оплата учебы: ${name}` : "оплата учебы"
+}
+
+async function paymentsWithCreatedByName(payments) {
+  const userIds = [
+    ...new Set(payments.map((p) => p.createdBy).filter(Boolean).map(String)),
+  ]
+  const users = userIds.length
+    ? await User.find({ _id: { $in: userIds } }).select("_id name")
+    : []
+  const nameById = new Map(users.map((u) => [String(u._id), u.name]))
+  return payments.map((payment) => {
+    const json = typeof payment.toJSON === "function" ? payment.toJSON() : { ...payment }
+    return {
+      ...json,
+      createdByName: payment.createdBy
+        ? nameById.get(String(payment.createdBy)) ?? null
+        : null,
+    }
+  })
+}
 
 async function notifyParentPayment(payment, increment) {
   if (!payment?.studentId || !(increment > 0)) return
@@ -43,7 +67,7 @@ async function notifyParentPayment(payment, increment) {
 }
 
 export const listPayments = asyncHandler(async (req, res) => {
-  const filter = { ...tenantFilter(req) }
+  const filter = { ...opsFilter(req) }
   if (req.query.studentId) filter.studentId = req.query.studentId
   if (req.query.groupId) {
     await assertOrgGroup(req.query.groupId, req)
@@ -54,7 +78,7 @@ export const listPayments = asyncHandler(async (req, res) => {
   }
   if (req.user.orgId) await refreshOverdueStatuses(req.user.orgId)
   const payments = await Payment.find(filter).sort({ dueDate: -1 })
-  res.json(payments)
+  res.json(await paymentsWithCreatedByName(payments))
 })
 
 export const createPayment = asyncHandler(async (req, res) => {
@@ -93,6 +117,16 @@ export const createPayment = asyncHandler(async (req, res) => {
       ? "cash"
       : null
 
+  const [student, group] = await Promise.all([
+    req.body.studentId ? User.findById(req.body.studentId).select("name") : null,
+    req.body.groupId ? Group.findById(req.body.groupId).select("name") : null,
+  ])
+
+  let notes = typeof req.body.notes === "string" ? req.body.notes.trim() : ""
+  if (paidAmount > 0 && !notes) {
+    notes = tuitionPaymentComment(student?.name)
+  }
+
   const payload = {
     ...req.body,
     amount,
@@ -100,17 +134,15 @@ export const createPayment = asyncHandler(async (req, res) => {
     periodMonth: periodMonth || undefined,
     discountAmount,
     method,
+    notes: notes || undefined,
+    createdBy: paidAmount > 0 ? req.user.id : undefined,
     status:
       req.body.status ??
       derivePaymentStatus(amount, paidAmount, req.body.dueDate),
   }
   if (paidAmount > 0 && !payload.paidDate) payload.paidDate = new Date()
 
-  const payment = await Payment.create(withOrgId(req, payload))
-  const [student, group] = await Promise.all([
-    payment.studentId ? User.findById(payment.studentId).select("name") : null,
-    payment.groupId ? Group.findById(payment.groupId).select("name") : null,
-  ])
+  const payment = await Payment.create(withOpsIds(req, payload))
 
   await recordAudit({
     req,
@@ -131,7 +163,8 @@ export const createPayment = asyncHandler(async (req, res) => {
 
   if (paidAmount > 0) await notifyParentPayment(payment, paidAmount)
 
-  res.status(201).json(payment)
+  const [enriched] = await paymentsWithCreatedByName([payment])
+  res.status(201).json(enriched)
 })
 
 export const updatePayment = asyncHandler(async (req, res) => {
@@ -155,7 +188,8 @@ export const updatePayment = asyncHandler(async (req, res) => {
     payment.paidDate = req.body.paidDate ? new Date(req.body.paidDate) : undefined
   }
   if (req.body.notes !== undefined) {
-    payment.notes = req.body.notes
+    const notes = String(req.body.notes ?? "").trim()
+    payment.notes = notes || undefined
   }
   if (req.body.status !== undefined) {
     payment.status = req.body.status
@@ -172,6 +206,15 @@ export const updatePayment = asyncHandler(async (req, res) => {
   if ((payment.paidAmount ?? 0) <= 0) {
     payment.paidDate = undefined
   }
+  if ((payment.paidAmount ?? 0) > 0) {
+    if (!payment.createdBy) payment.createdBy = req.user.id
+    if (!String(payment.notes ?? "").trim()) {
+      const student = payment.studentId
+        ? await User.findById(payment.studentId).select("name")
+        : null
+      payment.notes = tuitionPaymentComment(student?.name)
+    }
+  }
 
   await payment.save()
 
@@ -185,7 +228,8 @@ export const updatePayment = asyncHandler(async (req, res) => {
     details: { patch: req.body },
   })
 
-  res.json(payment)
+  const [enriched] = await paymentsWithCreatedByName([payment])
+  res.json(enriched)
 })
 
 export const deletePayment = asyncHandler(async (req, res) => {
@@ -219,18 +263,27 @@ export const markPaid = asyncHandler(async (req, res) => {
   payment.status = derivePaymentStatus(payment.amount, paidAmount, payment.dueDate)
   if (paidAmount > 0) {
     payment.paidDate = req.body?.paidDate ? new Date(req.body.paidDate) : new Date()
+    payment.createdBy = req.user.id
   }
   if (["cash", "card", "transfer"].includes(req.body?.method)) {
     payment.method = req.body.method
   } else if (paidAmount > 0 && !payment.method) {
     payment.method = "cash"
   }
-  await payment.save()
+  if (typeof req.body?.notes === "string" && req.body.notes.trim()) {
+    payment.notes = req.body.notes.trim()
+  }
 
   const [student, group] = await Promise.all([
     payment.studentId ? User.findById(payment.studentId).select("name") : null,
     payment.groupId ? Group.findById(payment.groupId).select("name") : null,
   ])
+
+  if (paidAmount > 0 && !String(payment.notes ?? "").trim()) {
+    payment.notes = tuitionPaymentComment(student?.name)
+  }
+
+  await payment.save()
 
   await recordAudit({
     req,
@@ -252,7 +305,8 @@ export const markPaid = asyncHandler(async (req, res) => {
 
   await notifyParentPayment(payment, paidAmount - currentPaid)
 
-  res.json(payment)
+  const [enriched] = await paymentsWithCreatedByName([payment])
+  res.json(enriched)
 })
 
 export const markUnpaid = asyncHandler(async (req, res) => {
@@ -305,7 +359,7 @@ function accumulateGroupFinanceSummary(summary, payment) {
 /** Finance summary for a group. */
 export const groupFinanceSummary = asyncHandler(async (req, res) => {
   await assertOrgGroup(req.params.id, req)
-  const payments = await Payment.find({ groupId: req.params.id, ...tenantFilter(req) })
+  const payments = await Payment.find({ groupId: req.params.id, ...opsFilter(req) })
   const summary = emptyGroupFinanceSummary()
   for (const p of payments) accumulateGroupFinanceSummary(summary, p)
   res.json(summary)
@@ -334,7 +388,7 @@ export const groupFinanceSummaries = asyncHandler(async (req, res) => {
 
   const payments = await Payment.find({
     groupId: { $in: groupIds },
-    ...tenantFilter(req),
+    ...opsFilter(req),
   }).select("groupId amount paidAmount status")
 
   for (const payment of payments) {
