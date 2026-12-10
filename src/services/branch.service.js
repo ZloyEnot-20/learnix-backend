@@ -16,6 +16,7 @@ import { StudentActivity } from "../models/StudentActivity.js"
 import { ApiError } from "../utils/ApiError.js"
 import { effectivePaidAmount } from "./paymentStatus.service.js"
 import { currentPeriodMonth, paymentPeriodMonth } from "./invoice.service.js"
+import { orgLocalToUtcMs } from "../lib/org-time.js"
 
 /** Collections that carry nullable branchId and must be backfilled to the default branch. */
 const BRANCH_SCOPED_MODELS = [
@@ -171,8 +172,10 @@ function countMapFromAgg(rows) {
 
 function monthDateRange(periodMonth) {
   const [year, month] = String(periodMonth).split("-").map(Number)
-  const from = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0))
-  const to = new Date(Date.UTC(year, month, 1, 0, 0, 0))
+  const from = new Date(orgLocalToUtcMs({ year, month, day: 1 }))
+  const nextMonth = month === 12 ? 1 : month + 1
+  const nextYear = month === 12 ? year + 1 : year
+  const to = new Date(orgLocalToUtcMs({ year: nextYear, month: nextMonth, day: 1 }))
   return { from, to }
 }
 

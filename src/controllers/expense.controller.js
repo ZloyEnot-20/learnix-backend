@@ -13,6 +13,35 @@ import { requirePermission } from "../middleware/authorize.js"
 import { isAdminType } from "../constants/userTypes.js"
 import { recordAudit } from "../services/audit.service.js"
 import { currentPeriodMonth } from "../services/invoice.service.js"
+import {
+  orgDateKeyFromInstant,
+  orgTodayDateString,
+} from "../lib/org-time.js"
+
+/**
+ * Store ledger dates as UTC noon of the org civil day so month filters and
+ * chart day-keys stay aligned with Asia/Tashkent (not host/`new Date()` clock).
+ */
+function parseExpenseDate(value) {
+  if (value == null || value === "") {
+    return civilDateToUtcNoon(orgTodayDateString())
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return civilDateToUtcNoon(trimmed)
+    }
+  }
+  const key = orgDateKeyFromInstant(value)
+  if (!key) throw ApiError.badRequest("Invalid date")
+  return civilDateToUtcNoon(key)
+}
+
+function civilDateToUtcNoon(dateKey) {
+  const [year, month, day] = String(dateKey).split("-").map(Number)
+  if (!year || !month || !day) throw ApiError.badRequest("Invalid date")
+  return new Date(Date.UTC(year, month - 1, day, 12, 0, 0))
+}
 
 export const listExpenseCategories = asyncHandler(async (req, res) => {
   const orgId = req.user.orgId
@@ -150,8 +179,7 @@ export const createExpense = asyncHandler(async (req, res) => {
   })
   if (!category) throw ApiError.badRequest("Category not found")
 
-  const date = req.body.date ? new Date(req.body.date) : new Date()
-  if (Number.isNaN(date.getTime())) throw ApiError.badRequest("Invalid date")
+  const date = parseExpenseDate(req.body.date)
 
   const kind = req.body.kind === "income" ? "income" : "expense"
   const comment = String(req.body.comment ?? "").trim()
@@ -225,9 +253,7 @@ export const updateExpense = asyncHandler(async (req, res) => {
   }
 
   if (req.body.date !== undefined) {
-    const date = new Date(req.body.date)
-    if (Number.isNaN(date.getTime())) throw ApiError.badRequest("Invalid date")
-    expense.date = date
+    expense.date = parseExpenseDate(req.body.date)
   }
 
   if (req.body.comment !== undefined) {

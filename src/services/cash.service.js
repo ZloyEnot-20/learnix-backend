@@ -2,11 +2,15 @@ import { Payment } from "../models/Payment.js"
 import { Expense } from "../models/Expense.js"
 import { effectivePaidAmount } from "./paymentStatus.service.js"
 import { paymentPeriodMonth, previousPeriodMonth } from "./invoice.service.js"
+import { orgLocalToUtcMs } from "../lib/org-time.js"
 
+/** Inclusive org-calendar month bounds (UTC+5), not bare UTC month. */
 function monthRange(periodMonth) {
   const [year, month] = String(periodMonth).split("-").map(Number)
-  const from = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0))
-  const to = new Date(Date.UTC(year, month, 1, 0, 0, 0))
+  const from = new Date(orgLocalToUtcMs({ year, month, day: 1 }))
+  const nextMonth = month === 12 ? 1 : month + 1
+  const nextYear = month === 12 ? year + 1 : year
+  const to = new Date(orgLocalToUtcMs({ year: nextYear, month: nextMonth, day: 1 }))
   return { from, to }
 }
 
