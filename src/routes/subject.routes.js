@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { protect } from "../middleware/protect.js"
-import { isStaff, isAdmin } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import { z } from "zod"
 import * as ctrl from "../controllers/subject.controller.js"
@@ -30,8 +30,14 @@ const updateBody = {
   }),
 }
 
+// Catalog read: any staff (leads/groups/homework UIs need subjects without settings.view).
 router.get("/", ctrl.listSubjects)
-router.post("/", isAdmin, validate(createBody), ctrl.createSubject)
-router.patch("/:id", isAdmin, validate(updateBody), ctrl.updateSubject)
+router.post("/", requirePermission("settings", "create"), validate(createBody), ctrl.createSubject)
+router.patch(
+  "/:id",
+  requirePermission("settings", "update"),
+  validate(updateBody),
+  ctrl.updateSubject,
+)
 
 export default router

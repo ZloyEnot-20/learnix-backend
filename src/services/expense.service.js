@@ -57,17 +57,21 @@ export async function listExpenses(orgId, { periodMonth, categoryId } = {}) {
   const totalsByCategory = new Map()
   let total = 0
   const rows = expenses.map((expense) => {
-    total += expense.amount
-    const cat = categoryById.get(String(expense.categoryId))
-    const key = String(expense.categoryId)
-    const agg = totalsByCategory.get(key) ?? {
-      categoryId: key,
-      categoryName: cat?.name ?? "—",
-      total: 0,
+    const isExpense = expense.kind !== "income"
+    if (isExpense) {
+      total += expense.amount
+      const cat = categoryById.get(String(expense.categoryId))
+      const key = String(expense.categoryId)
+      const agg = totalsByCategory.get(key) ?? {
+        categoryId: key,
+        categoryName: cat?.name ?? "—",
+        total: 0,
+      }
+      agg.total += expense.amount
+      totalsByCategory.set(key, agg)
     }
-    agg.total += expense.amount
-    totalsByCategory.set(key, agg)
 
+    const cat = categoryById.get(String(expense.categoryId))
     return expense.toSafeJSON({
       categoryName: cat?.name ?? null,
       createdByName: userName.get(String(expense.createdBy)) ?? null,

@@ -26,6 +26,8 @@ import { ParentLink } from "../models/ParentLink.js"
 import { BotInvite, normaliseInviteCode } from "../models/BotInvite.js"
 import { StudentClaim } from "../models/StudentClaim.js"
 import { TelegramChatPref } from "../models/TelegramChatPref.js"
+import { hashPassword } from "../utils/password.js"
+import { generatePassword } from "../utils/login.js"
 import {
   tg,
   sendMessage,
@@ -176,14 +178,19 @@ async function redeemStudentClaim(chatId, rawCode, lang = DEFAULT_LANG) {
     return
   }
 
-  const student = await User.findOne({ _id: claim.studentId, type: "student" }).lean()
+  const student = await User.findOne({ _id: claim.studentId, type: "student" }).select(
+    "+passwordHash",
+  )
   if (!student) {
     await send(chatId, copy.claimStudentMissing(lang), {}, lang)
     return
   }
 
-  const password = claim.password
-  // Bir martalik: kodni ishlatilgan deb belgilaymiz va parolni o'chiramiz.
+  // Password is issued only at redeem — never kept plaintext on the claim (LX-239).
+  const password = generatePassword()
+  student.passwordHash = await hashPassword(password)
+  await student.save()
+
   claim.usedAt = new Date()
   claim.usedByChatId = chatId
   claim.password = null
@@ -191,6 +198,23 @@ async function redeemStudentClaim(chatId, rawCode, lang = DEFAULT_LANG) {
 
   resetAttempts(chatId)
   pendingRole.delete(chatId)
+
+  // Bind chat to student so the student menu appears (LX-257).
+  try {
+    const existing = await ParentLink.findOne({ chatId: String(chatId), studentId: student._id })
+    if (!existing) {
+      await ParentLink.create({
+        orgId: student.orgId || claim.orgId,
+        chatId: String(chatId),
+        studentId: student._id,
+        parentName: student.name,
+        lastNotifiedAt: new Date(),
+      })
+    }
+    invalidateKeyboardCache(chatId)
+  } catch (err) {
+    console.error("[bot] student ParentLink.create error:", err.message)
+  }
 
   await send(
     chatId,

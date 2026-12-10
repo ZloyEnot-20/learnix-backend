@@ -1,7 +1,7 @@
 import { Router } from "express"
 import * as ctrl from "../controllers/entryTest.controller.js"
 import { protect } from "../middleware/protect.js"
-import { isStaff } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { entryTestPublicLimiter } from "../middleware/rateLimit.js"
 import { validate } from "../middleware/validate.js"
 import {
@@ -47,12 +47,30 @@ router.patch("/:id/reading", validate(saveReadingSchema), ctrl.saveReading)
 router.patch("/:id/writing/draft", validate(writingDraftSchema), ctrl.saveWritingDraft)
 router.patch("/:id/writing/submit", validate(submitWritingSchema), ctrl.submitWriting)
 
-// Staff
-router.get("/", isStaff, ctrl.listEntryTests)
-router.post("/", isStaff, validate(assignEntrySchema), ctrl.assignEntryTest)
-router.post("/register", isStaff, validate(assignPhoneEntrySchema), ctrl.registerEntryTestCandidateHandler)
-router.patch("/:id/grade", isStaff, validate(gradeWritingSchema), ctrl.gradeWriting)
-router.delete("/:id", isStaff, validate(idParamSchema), ctrl.deleteEntryTest)
+// Staff — entry tests map to leads permissions (LX-41).
+router.get("/", isStaff, requirePermission("leads", "view", { needScope: "own" }), ctrl.listEntryTests)
+router.post("/", isStaff, requirePermission("leads", "create"), validate(assignEntrySchema), ctrl.assignEntryTest)
+router.post(
+  "/register",
+  isStaff,
+  requirePermission("leads", "create"),
+  validate(assignPhoneEntrySchema),
+  ctrl.registerEntryTestCandidateHandler,
+)
+router.patch(
+  "/:id/grade",
+  isStaff,
+  requirePermission("leads", "update"),
+  validate(gradeWritingSchema),
+  ctrl.gradeWriting,
+)
+router.delete(
+  "/:id",
+  isStaff,
+  requirePermission("leads", "delete"),
+  validate(idParamSchema),
+  ctrl.deleteEntryTest,
+)
 
 // Read single (owner or staff; access checked in controller)
 router.get("/:id", validate(idParamSchema), ctrl.getEntryTest)

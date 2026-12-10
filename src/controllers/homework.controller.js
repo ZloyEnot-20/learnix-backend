@@ -4,6 +4,7 @@ import { Exercise } from "../models/Exercise.js"
 import { Podcast } from "../models/Podcast.js"
 import { Group } from "../models/Group.js"
 import { User } from "../models/User.js"
+import { Subject } from "../models/Subject.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import { notify, notifyMany } from "../services/notification.service.js"
@@ -287,6 +288,21 @@ export const getHomeworkDetails = asyncHandler(async (req, res) => {
   })
 })
 
+async function notifySubjectPayload(hw, group) {
+  const subjectId = hw?.curriculumSubjectId || group?.subjectId
+  if (subjectId) {
+    const subject = await Subject.findById(subjectId).lean()
+    if (subject) {
+      return {
+        nameUz: subject.nameUz,
+        nameRu: subject.nameRu,
+        nameEn: subject.nameEn,
+      }
+    }
+  }
+  return hw?.subject || null
+}
+
 export const createHomework = asyncHandler(async (req, res) => {
   const group = assertSelectableGroup(await assertOrgGroup(req.body.groupId, req))
   const masteryMode = resolveMasteryModeForCreate(req.body)
@@ -334,13 +350,14 @@ export const createHomework = asyncHandler(async (req, res) => {
         console.error("[vocab-progress] homework deck review assignment failed", err)
       })
     }
+    const subject = await notifySubjectPayload(hw, group)
     await notifyMany(studentIds, {
       type: "homework",
       title: `New homework: ${hw.title}`,
       message: `Your tutor assigned a new task. Due ${new Date(hw.dueAt).toLocaleDateString()}.`,
       data: {
         homeworkTitle: hw.title,
-        subject: hw.subject,
+        subject,
         dueAt: hw.dueAt,
         status: "pending",
       },
@@ -471,6 +488,8 @@ export const gradeSubmission = asyncHandler(async (req, res) => {
   // Notify the student when their work gets a grade or feedback.
   if (patch.score != null || patch.feedback || hasRecordingGrades) {
     const hw = await Homework.findById(sub.homeworkId)
+    const group = hw?.groupId ? await Group.findById(hw.groupId).lean() : null
+    const subject = await notifySubjectPayload(hw, group)
     await notify(sub.studentId, {
       type: "result",
       title: hw ? `Homework graded: ${hw.title}` : "Homework graded",
@@ -480,7 +499,7 @@ export const gradeSubmission = asyncHandler(async (req, res) => {
           : "Your tutor left feedback on your work.",
       data: {
         homeworkTitle: hw?.title,
-        subject: hw?.subject,
+        subject,
         status: "graded",
         score: patch.score != null ? Number(patch.score) : undefined,
       },
@@ -551,13 +570,15 @@ export const retrySubmission = asyncHandler(async (req, res) => {
   await sub.save()
 
   const hw = await Homework.findById(sub.homeworkId)
+  const retryGroup = hw?.groupId ? await Group.findById(hw.groupId).lean() : null
+  const retrySubject = await notifySubjectPayload(hw, retryGroup)
   await notify(sub.studentId, {
     type: "homework",
     title: hw ? `Practice again: ${hw.title}` : "Homework retry assigned",
     message: "Your tutor asked you to complete this homework again to reinforce the material.",
     data: {
       homeworkTitle: hw?.title,
-      subject: hw?.subject,
+      subject: retrySubject,
       dueAt: hw?.dueAt,
       status: "pending",
     },

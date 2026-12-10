@@ -55,9 +55,9 @@ const CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /**
  * Create a fresh one-time 6-digit confirmation code for a student. Any previous
  * unused claim for the same student is invalidated so only one code is active.
- * The plaintext password is held until the student redeems the code via the bot.
+ * Password is generated at redeem time — never stored plaintext on the claim.
  */
-export async function createStudentClaim(studentId, plainPassword) {
+export async function createStudentClaim(studentId, _plainPasswordIgnored) {
   const student = await User.findById(studentId).select("orgId")
   if (!student?.orgId) throw new Error("Student organization is missing")
 
@@ -73,7 +73,7 @@ export async function createStudentClaim(studentId, plainPassword) {
         studentId,
         orgId: student.orgId,
         code,
-        password: plainPassword,
+        password: null,
         expiresAt,
       })
       return { code, expiresAt }

@@ -5,6 +5,12 @@ import { derivePaymentStatus } from "./paymentStatus.service.js"
 import { computeExpectedInvoiceAmount } from "./discount.service.js"
 import { getOrgSettings } from "./orgSettings.service.js"
 import { isStudentActive } from "./student.service.js"
+import {
+  orgCurrentPeriodMonth,
+  orgLocalToUtcMs,
+  orgPeriodMonthFromInstant,
+  shiftPeriodMonth,
+} from "../lib/org-time.js"
 
 export function periodLabelForMonth(periodMonth, locale = "en") {
   const [year, month] = String(periodMonth).split("-").map(Number)
@@ -18,17 +24,16 @@ export function periodLabelForMonth(periodMonth, locale = "en") {
 export function dueDateForPeriodMonth(periodMonth, billingDueDay = 5) {
   const [year, month] = String(periodMonth).split("-").map(Number)
   const day = Math.min(Math.max(1, Number(billingDueDay) || 5), 28)
-  return new Date(Date.UTC(year, month - 1, day, 12, 0, 0))
+  // Noon in org timezone (UTC+5), not device/host local.
+  return new Date(orgLocalToUtcMs({ year, month, day, hour: 12 }))
 }
 
 export function currentPeriodMonth(date = new Date()) {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
+  return orgCurrentPeriodMonth(date)
 }
 
 export function previousPeriodMonth(periodMonth) {
-  const [year, month] = String(periodMonth).split("-").map(Number)
-  const d = new Date(Date.UTC(year, month - 2, 1))
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+  return shiftPeriodMonth(periodMonth, -1)
 }
 
 function daysInMonth(year, month) {
@@ -73,8 +78,7 @@ export function countBillableLessonsInMonth(group, periodMonth, joinedAt, leftAt
 
 export function paymentPeriodMonth(payment) {
   if (payment?.periodMonth) return payment.periodMonth
-  const d = new Date(payment.dueDate)
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+  return orgPeriodMonthFromInstant(payment.dueDate)
 }
 
 export async function refreshOverdueStatuses(orgId = null) {
@@ -161,6 +165,28 @@ export async function generateMonthlyInvoices(orgId, periodMonth, { locale = "en
       monthlyFee: baseFee,
     })
 
+    // Late joiners: due date is not earlier than the day they joined the group
+    // (end of that UTC day), so creating an invoice after billingDueDay does
+    // not mark them overdue on the same day they were added.
+    const joinedAt = student.groupJoinedAt || student.joinedAt || null
+    let effectiveDueDate = dueDate
+    if (joinedAt) {
+      const joinDate = new Date(joinedAt)
+      if (joinDate.getTime() > dueDate.getTime()) {
+        effectiveDueDate = new Date(
+          Date.UTC(
+            joinDate.getUTCFullYear(),
+            joinDate.getUTCMonth(),
+            joinDate.getUTCDate(),
+            23,
+            59,
+            59,
+            999,
+          ),
+        )
+      }
+    }
+
     await Payment.create({
       orgId,
       studentId: student._id,
@@ -170,8 +196,8 @@ export async function generateMonthlyInvoices(orgId, periodMonth, { locale = "en
       discountAmount: priced.discountAmount,
       periodMonth,
       periodLabel,
-      dueDate,
-      status: derivePaymentStatus(priced.amount, 0, dueDate),
+      dueDate: effectiveDueDate,
+      status: derivePaymentStatus(priced.amount, 0, effectiveDueDate),
     })
     created += 1
   }

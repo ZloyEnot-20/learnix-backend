@@ -143,6 +143,15 @@ const SUBJECT_LABEL = {
 }
 
 export function subjectLabel(subject, lang = DEFAULT_LANG) {
+  if (subject && typeof subject === "object") {
+    const name =
+      lang === "ru"
+        ? subject.nameRu || subject.nameUz || subject.nameEn
+        : lang === "en"
+          ? subject.nameEn || subject.nameUz || subject.nameRu
+          : subject.nameUz || subject.nameRu || subject.nameEn
+    if (name) return String(name)
+  }
   const entry = SUBJECT_LABEL[subject]
   if (!entry) return pick(lang, { uz: "Dars", ru: "Предмет" })
   return pick(lang, entry)
@@ -519,7 +528,9 @@ export const copy = {
         `Login: <code>${loginHtml}</code>`,
         `Parol: <code>${passwordHtml}</code>`,
         "",
-        "Saytga shu login va parol bilan kiring. Parolni hech kimga bermang.",
+        "Sayt yoki ilovaga shu login va parol bilan kiring.",
+        "Pastdagi menyudan vazifalar va natijalarni ham ko'rishingiz mumkin.",
+        "Parolni hech kimga bermang.",
       ].join("\n"),
       ru: [
         "<b>Данные для входа</b>",
@@ -528,7 +539,9 @@ export const copy = {
         `Логин: <code>${loginHtml}</code>`,
         `Пароль: <code>${passwordHtml}</code>`,
         "",
-        "Войдите на сайт с этими данными. Никому не сообщайте пароль.",
+        "Войдите на сайт или в приложение с этими данными.",
+        "В меню ниже можно смотреть задания и результаты.",
+        "Никому не сообщайте пароль.",
       ].join("\n"),
     })
   },

@@ -21,7 +21,7 @@ import {
 } from "../constants/userTypes.js"
 import { STAFF_PERMISSION_CATALOG } from "../constants/staffPermissions.js"
 import {
-  normalizePermissions,
+  normalizeUserStoredPermissions,
   unknownPermissions,
 } from "../services/permissions.service.js"
 import { ASSIGNABLE_PRESET_KEYS, userTypeForRoleKey } from "../constants/rbac.js"
@@ -105,15 +105,31 @@ export const getUser = asyncHandler(async (req, res) => {
 })
 
 export const createUser = asyncHandler(async (req, res) => {
-  const { name, login, email } = req.body
-  const roleKey = resolveCreateRoleKey(req.body, req.user.type)
-  if (!roleKey) throw ApiError.badRequest("roleKey or type is required")
+  const { name, login, email, roleId } = req.body
+  const orgId = resolveOrgId(req)
 
   let type
   let roleDoc = null
-  const orgId = resolveOrgId(req)
+  let roleKey = resolveCreateRoleKey(req.body, req.user.type)
 
-  if (roleKey === "super_admin") {
+  if (roleId) {
+    roleDoc = await Role.findOne({ _id: roleId, orgId })
+    if (!roleDoc) throw ApiError.badRequest("Role not found in organization")
+    roleKey = roleDoc.key
+    if (roleDoc.key === "owner") {
+      const actorAccess = await resolveUserAccess(await User.findById(req.user.id))
+      if (actorAccess.role?.key !== "owner" && req.user.type !== USER_TYPES.SUPER_ADMIN) {
+        throw ApiError.forbidden("Only the owner can assign the Owner role")
+      }
+    }
+    type =
+      roleDoc.teachesDefault === true || roleDoc.key === "teacher"
+        ? USER_TYPES.TEACHER
+        : USER_TYPES.ADMIN
+    assertTypeAssignable(req.user.type, type)
+  } else if (!roleKey) {
+    throw ApiError.badRequest("roleKey, roleId or type is required")
+  } else if (roleKey === "super_admin") {
     if (req.user.type !== USER_TYPES.SUPER_ADMIN) {
       throw ApiError.forbidden("You cannot assign the super_admin type")
     }
@@ -167,7 +183,10 @@ export const createUser = asyncHandler(async (req, res) => {
 
   const plainPassword = generatePassword()
   const passwordHash = await hashPassword(plainPassword)
-  const teaches = roleDoc?.teachesDefault === true || type === USER_TYPES.TEACHER
+  const teaches =
+    typeof req.body.teaches === "boolean"
+      ? req.body.teaches
+      : roleDoc?.teachesDefault === true || type === USER_TYPES.TEACHER
 
   const user = await User.create(
     withOrgId(req, {
@@ -341,7 +360,7 @@ export const updateUserPermissions = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(`Unknown permissions: ${unknown.join(", ")}`)
   }
 
-  const permissions = normalizePermissions(raw)
+  const permissions = normalizeUserStoredPermissions(raw)
   target.permissions = permissions
   target.markModified("permissions")
   await target.save()

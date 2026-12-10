@@ -9,6 +9,7 @@
     "dev": "pm2 start ecosystem.config.cjs --no-daemon --watch",
     "start": "node src/server.js",
     "seed": "node src/seed/seed.js",
+    "seed:expenses": "node src/seed/seed-expense-mocks.js",
     "seed:books": "node src/scripts/seed-books-only.mjs",
     "seed:cambridge-vocab": "node src/scripts/seed-cambridge-vocab.mjs",
     "seed:cambridge-audio": "node src/scripts/seed-cambridge-vocab-audio.mjs",

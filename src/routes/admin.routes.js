@@ -1,7 +1,7 @@
 import { Router } from "express"
 import * as ctrl from "../controllers/admin.controller.js"
 import { protect } from "../middleware/protect.js"
-import { isStaff, isAdmin } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import {
   adminBroadcastSchema,
@@ -22,13 +22,27 @@ function canViewAlerts(req, _res, next) {
   next()
 }
 
-router.get("/dashboard", isStaff, ctrl.dashboard)
-router.get("/online", isStaff, ctrl.onlineUsers)
-router.get("/teachers", isStaff, ctrl.teachers)
-router.get("/homework-review", isStaff, ctrl.homeworkReviewQueue)
+router.get("/dashboard", isStaff, requirePermission("students", "view", { needScope: "own" }), ctrl.dashboard)
+router.get("/online", isStaff, requirePermission("staff", "view"), ctrl.onlineUsers)
+router.get("/teachers", isStaff, requirePermission("staff", "view", { needScope: "own" }), ctrl.teachers)
+router.get(
+  "/homework-review",
+  isStaff,
+  requirePermission("homework", "view", { needScope: "own" }),
+  ctrl.homeworkReviewQueue,
+)
 
-router.post("/notifications/broadcast", isAdmin, validate(adminBroadcastSchema), ctrl.broadcastNotification)
-router.get("/notifications/history", isAdmin, ctrl.broadcastHistory)
+router.post(
+  "/notifications/broadcast",
+  requirePermission("students", "update"),
+  validate(adminBroadcastSchema),
+  ctrl.broadcastNotification,
+)
+router.get(
+  "/notifications/history",
+  requirePermission("students", "view"),
+  ctrl.broadcastHistory,
+)
 
 router.get("/alerts", isStaff, canViewAlerts, ctrl.alerts)
 router.patch("/alerts/read", isStaff, canViewAlerts, validate(adminAlertReadSchema), ctrl.readAlert)

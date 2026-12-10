@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { protect } from "../middleware/protect.js"
-import { isStaff, isAdmin } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import { z } from "zod"
 import * as ctrl from "../controllers/discount.controller.js"
@@ -8,21 +8,29 @@ import * as ctrl from "../controllers/discount.controller.js"
 const router = Router()
 router.use(...protect, isStaff)
 
-router.get("/reasons", ctrl.listDiscountReasons)
+router.get(
+  "/reasons",
+  requirePermission("payments", "view", { needScope: "own" }),
+  ctrl.listDiscountReasons,
+)
 router.post(
   "/reasons",
-  isAdmin,
+  requirePermission("payments", "create"),
   validate({
     body: z.object({ name: z.string().min(1).max(120) }),
   }),
   ctrl.createDiscountReason,
 )
 
-router.get("/report", ctrl.discountReport)
-router.get("/", ctrl.listDiscounts)
+router.get(
+  "/report",
+  requirePermission("payments", "view", { needScope: "own" }),
+  ctrl.discountReport,
+)
+router.get("/", requirePermission("payments", "view", { needScope: "own" }), ctrl.listDiscounts)
 router.post(
   "/",
-  isAdmin,
+  requirePermission("payments", "create"),
   validate({
     body: z.object({
       studentId: z.string().min(1),
@@ -38,7 +46,7 @@ router.post(
 )
 router.patch(
   "/:id",
-  isAdmin,
+  requirePermission("payments", "update"),
   validate({
     params: z.object({ id: z.string().min(1) }),
     body: z.object({

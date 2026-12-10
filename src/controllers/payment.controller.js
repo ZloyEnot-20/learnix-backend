@@ -21,6 +21,26 @@ import {
   refreshOverdueStatuses,
 } from "../services/invoice.service.js"
 import { computeExpectedInvoiceAmount } from "../services/discount.service.js"
+import { notify } from "../services/notification.service.js"
+
+async function notifyParentPayment(payment, increment) {
+  if (!payment?.studentId || !(increment > 0)) return
+  const method = payment.method || "cash"
+  const period = payment.periodLabel || payment.periodMonth || ""
+  const amountLabel = Math.round(increment).toLocaleString("ru-RU")
+  await notify(payment.studentId, {
+    type: "system",
+    title: "Payment received",
+    message: `${amountLabel} · ${method}${period ? ` · ${period}` : ""}`,
+    data: {
+      toParents: true,
+      amount: increment,
+      method,
+      periodLabel: period,
+      paymentId: payment._id,
+    },
+  }).catch(() => {})
+}
 
 export const listPayments = asyncHandler(async (req, res) => {
   const filter = { ...tenantFilter(req) }
@@ -109,13 +129,51 @@ export const createPayment = asyncHandler(async (req, res) => {
     },
   })
 
+  if (paidAmount > 0) await notifyParentPayment(payment, paidAmount)
+
   res.status(201).json(payment)
 })
 
 export const updatePayment = asyncHandler(async (req, res) => {
   const payment = await assertTenantDoc(Payment, req.params.id, req)
   await assertOrgGroup(payment.groupId, req)
-  const updated = await Payment.findByIdAndUpdate(req.params.id, req.body, { new: true })
+
+  if (req.body.amount !== undefined) {
+    payment.amount = Math.max(0, Number(req.body.amount) || 0)
+  }
+  if (req.body.paidAmount !== undefined) {
+    payment.paidAmount = Math.max(0, Number(req.body.paidAmount) || 0)
+  }
+  if (req.body.method !== undefined) {
+    if (["cash", "card", "transfer"].includes(req.body.method)) {
+      payment.method = req.body.method
+    } else if (req.body.method === null) {
+      payment.method = undefined
+    }
+  }
+  if (req.body.paidDate !== undefined) {
+    payment.paidDate = req.body.paidDate ? new Date(req.body.paidDate) : undefined
+  }
+  if (req.body.notes !== undefined) {
+    payment.notes = req.body.notes
+  }
+  if (req.body.status !== undefined) {
+    payment.status = req.body.status
+  } else if (
+    req.body.amount !== undefined ||
+    req.body.paidAmount !== undefined ||
+    req.body.paidDate !== undefined
+  ) {
+    payment.status = derivePaymentStatus(payment.amount, payment.paidAmount, payment.dueDate)
+  }
+  if ((payment.paidAmount ?? 0) > 0 && !payment.paidDate) {
+    payment.paidDate = new Date()
+  }
+  if ((payment.paidAmount ?? 0) <= 0) {
+    payment.paidDate = undefined
+  }
+
+  await payment.save()
 
   await recordAudit({
     req,
@@ -127,7 +185,7 @@ export const updatePayment = asyncHandler(async (req, res) => {
     details: { patch: req.body },
   })
 
-  res.json(updated)
+  res.json(payment)
 })
 
 export const deletePayment = asyncHandler(async (req, res) => {
@@ -159,7 +217,9 @@ export const markPaid = asyncHandler(async (req, res) => {
 
   payment.paidAmount = paidAmount
   payment.status = derivePaymentStatus(payment.amount, paidAmount, payment.dueDate)
-  if (paidAmount > 0) payment.paidDate = new Date()
+  if (paidAmount > 0) {
+    payment.paidDate = req.body?.paidDate ? new Date(req.body.paidDate) : new Date()
+  }
   if (["cash", "card", "transfer"].includes(req.body?.method)) {
     payment.method = req.body.method
   } else if (paidAmount > 0 && !payment.method) {
@@ -186,8 +246,11 @@ export const markPaid = asyncHandler(async (req, res) => {
       groupName: group?.name ?? null,
       amount: payment.amount,
       periodLabel: payment.periodLabel,
+      increment: paidAmount - currentPaid,
     },
   })
+
+  await notifyParentPayment(payment, paidAmount - currentPaid)
 
   res.json(payment)
 })

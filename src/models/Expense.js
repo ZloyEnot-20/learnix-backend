@@ -6,6 +6,13 @@ const expenseSchema = new mongoose.Schema(
     _id: { type: String, default: () => uid("exp") },
     orgId: { type: String, required: true, index: true },
     amount: { type: Number, required: true, min: 0 },
+    /** expense = outflow, income = misc inflow (tuition stays on Payment) */
+    kind: {
+      type: String,
+      enum: ["expense", "income"],
+      default: "expense",
+      index: true,
+    },
     categoryId: { type: String, ref: "ExpenseCategory", required: true, index: true },
     date: { type: Date, required: true, index: true },
     method: {
@@ -25,6 +32,7 @@ expenseSchema.methods.toSafeJSON = function toSafeJSON(extra = {}) {
   return {
     id: this._id,
     amount: this.amount,
+    kind: this.kind === "income" ? "income" : "expense",
     categoryId: this.categoryId,
     date: this.date,
     method: this.method,

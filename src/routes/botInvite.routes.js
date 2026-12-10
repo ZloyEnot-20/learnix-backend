@@ -1,7 +1,7 @@
 import { Router } from "express"
 import * as ctrl from "../controllers/botInvite.controller.js"
 import { protect } from "../middleware/protect.js"
-import { isStaff } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import {
   createInviteSchema,
@@ -12,18 +12,34 @@ import {
 const router = Router()
 router.use(...protect)
 
-// All bot-management routes are staff-only.
-router.get("/invites", isStaff, ctrl.listInvites)
-router.post("/invites", isStaff, validate(createInviteSchema), ctrl.createInvite)
-router.delete("/invites/:id", isStaff, validate(idParamSchema), ctrl.revokeInvite)
+const canViewSettings = requirePermission("settings", "view", { needScope: "own" })
+const canUpdateSettings = requirePermission("settings", "update")
+const canCreateSettings = requirePermission("settings", "create")
+const canDeleteSettings = requirePermission("settings", "delete")
 
-router.get("/subscribers", isStaff, ctrl.listSubscribers)
-router.delete("/subscribers/:id", isStaff, validate(idParamSchema), ctrl.removeSubscriber)
+// Bot-management routes — settings module (LX-41).
+router.get("/invites", isStaff, canViewSettings, ctrl.listInvites)
+router.post("/invites", isStaff, canCreateSettings, validate(createInviteSchema), ctrl.createInvite)
+router.delete("/invites/:id", isStaff, canDeleteSettings, validate(idParamSchema), ctrl.revokeInvite)
 
-// Student confirmation codes (login/password delivery via the bot).
-router.get("/claims", isStaff, ctrl.listClaims)
+router.get("/subscribers", isStaff, canViewSettings, ctrl.listSubscribers)
+router.delete(
+  "/subscribers/:id",
+  isStaff,
+  canDeleteSettings,
+  validate(idParamSchema),
+  ctrl.removeSubscriber,
+)
 
-router.get("/parent-messages", isStaff, ctrl.listParentMessages)
-router.post("/parent-messages", isStaff, validate(parentMessageSchema), ctrl.sendParentMessage)
+router.get("/claims", isStaff, canViewSettings, ctrl.listClaims)
+
+router.get("/parent-messages", isStaff, canViewSettings, ctrl.listParentMessages)
+router.post(
+  "/parent-messages",
+  isStaff,
+  canUpdateSettings,
+  validate(parentMessageSchema),
+  ctrl.sendParentMessage,
+)
 
 export default router

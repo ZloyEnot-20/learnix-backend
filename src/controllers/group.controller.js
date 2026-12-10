@@ -14,7 +14,9 @@ import {
   assertTeacherGroupAccess,
   resolveGroupTeacherId,
   assertValidTeacherId,
+  resourceGroupIds,
 } from "../services/group.service.js"
+import { STAFF_PERMISSIONS } from "../constants/staffPermissions.js"
 import { recordAudit } from "../services/audit.service.js"
 import {
   assertOrgGroup,
@@ -30,6 +32,27 @@ import {
   shiftMonthValue,
   syncScheduledLessonsRange,
 } from "../services/lesson-schedule.service.js"
+import { orgCurrentPeriodMonth, orgTodayDateString } from "../lib/org-time.js"
+
+const ATTENDED_STATUSES = new Set(["present", "late", "excused"])
+
+function emptyAttendanceSummary() {
+  return { rate: null, attended: 0, total: 0 }
+}
+
+function lessonDateKey(value) {
+  if (!value) return ""
+  if (typeof value === "string") return value.slice(0, 10)
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ""
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`
+}
+
+function studentJoinDateKey(student) {
+  const raw = student?.groupJoinedAt || student?.joinedAt
+  if (!raw) return "0000-01-01"
+  return lessonDateKey(raw)
+}
 import { ensureOrgDefaultSubjects } from "../services/subject.service.js"
 import {
   assertNoConflicts,
@@ -43,6 +66,119 @@ export const listGroups = asyncHandler(async (req, res) => {
   res.json(await serializeGroups(groups))
 })
 
+/**
+ * Batch avg attendance for group list cards.
+ * Same window + mean-of-student-rates formula as the group detail MetricRing
+ * (workspace default: current month − 2 … today; past non-canceled lessons).
+ * Query: ?ids=id1,id2,... — returns { [groupId]: { rate, attended, total } }.
+ */
+export const groupAttendanceSummaries = asyncHandler(async (req, res) => {
+  const requestedIds = req.query.ids
+  const allowedIds = await resourceGroupIds(req, STAFF_PERMISSIONS.GROUPS_VIEW_ALL)
+  const groupIds =
+    allowedIds === null
+      ? requestedIds
+      : requestedIds.filter((id) => allowedIds.includes(String(id)))
+
+  const result = Object.fromEntries(requestedIds.map((id) => [id, emptyAttendanceSummary()]))
+  if (groupIds.length === 0) {
+    res.json(result)
+    return
+  }
+
+  const current = currentMonthValue()
+  const fromMonth = shiftMonthValue(current, -2)
+  const { from: fromUtc } = monthRange(fromMonth)
+  const asOf = orgTodayDateString()
+  const toUtc = new Date(`${asOf}T23:59:59.999Z`)
+  const orgFilter = tenantFilter(req)
+
+  const [students, lessons] = await Promise.all([
+    User.find({
+      ...orgFilter,
+      type: USER_TYPES.STUDENT,
+      deletedAt: null,
+      groupId: { $in: groupIds },
+    })
+      .select("_id groupId groupJoinedAt joinedAt")
+      .lean(),
+    LessonSession.find({
+      ...orgFilter,
+      groupId: { $in: groupIds },
+      canceled: { $ne: true },
+      date: { $gte: fromUtc, $lte: toUtc },
+    })
+      .select("groupId date attendance")
+      .lean(),
+  ])
+
+  const studentsByGroup = new Map()
+  for (const s of students) {
+    const gid = String(s.groupId)
+    const list = studentsByGroup.get(gid) ?? []
+    list.push(s)
+    studentsByGroup.set(gid, list)
+  }
+
+  const lessonsByGroup = new Map()
+  for (const lesson of lessons) {
+    const key = lessonDateKey(lesson.date)
+    if (!key || key > asOf) continue
+    const gid = String(lesson.groupId)
+    const list = lessonsByGroup.get(gid) ?? []
+    list.push({ key, attendance: lesson.attendance || [] })
+    lessonsByGroup.set(gid, list)
+  }
+
+  for (const gid of groupIds) {
+    const id = String(gid)
+    const members = studentsByGroup.get(id) ?? []
+    const groupLessons = lessonsByGroup.get(id) ?? []
+    if (members.length === 0 || groupLessons.length === 0) {
+      result[id] = emptyAttendanceSummary()
+      continue
+    }
+
+    const totals = new Map(members.map((s) => [String(s._id), { attended: 0, total: 0 }]))
+    const joinByStudent = new Map(members.map((s) => [String(s._id), studentJoinDateKey(s)]))
+
+    for (const lesson of groupLessons) {
+      const byStudent = new Map(
+        lesson.attendance.map((row) => [String(row.studentId), row.status]),
+      )
+      for (const s of members) {
+        const sid = String(s._id)
+        const joinKey = joinByStudent.get(sid)
+        if (lesson.key < joinKey) continue
+        const entry = totals.get(sid)
+        entry.total += 1
+        const status = byStudent.get(sid)
+        if (status && ATTENDED_STATUSES.has(status)) entry.attended += 1
+      }
+    }
+
+    let rateSum = 0
+    let rateCount = 0
+    let attendedSum = 0
+    let totalSum = 0
+    for (const { attended, total } of totals.values()) {
+      attendedSum += attended
+      totalSum += total
+      if (total === 0) continue
+      rateSum += Math.round((attended / total) * 100)
+      rateCount += 1
+    }
+
+    result[id] = {
+      rate: rateCount > 0 ? Math.round(rateSum / rateCount) : null,
+      attended: attendedSum,
+      total: totalSum,
+    }
+  }
+
+  res.json(result)
+})
+
 export const getGroup = asyncHandler(async (req, res) => {
   const group = await assertTenantDoc(Group, req.params.id, req)
   assertTeacherGroupAccess(req, group)
@@ -50,8 +186,7 @@ export const getGroup = asyncHandler(async (req, res) => {
 })
 
 function currentMonthValue() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+  return orgCurrentPeriodMonth()
 }
 
 async function serializeLessonForWorkspace(doc, group) {

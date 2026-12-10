@@ -29,7 +29,11 @@ async function monthSummary(orgId, periodMonth) {
   }
 
   const { from, to } = monthRange(periodMonth)
-  const expenses = await Expense.find({ orgId, date: { $gte: from, $lt: to } })
+  const expenses = await Expense.find({
+    orgId,
+    date: { $gte: from, $lt: to },
+    kind: { $ne: "income" },
+  })
   const spent = expenses.reduce((sum, e) => sum + (e.amount || 0), 0)
 
   return {

@@ -3,6 +3,8 @@ import { isProd } from "../config/env.js"
 const DEV_ORIGINS = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
+  "http://localhost:8081",
+  "http://127.0.0.1:8081",
 ]
 
 /** Parse comma-separated CORS_ORIGINS; in production at least one origin is required. */

@@ -114,11 +114,11 @@ export function eachMonthInclusive(fromMonth, toMonth) {
   return months
 }
 
-/** Shift YYYY-MM by `delta` months (local calendar). */
+/** Shift YYYY-MM by `delta` months (UTC calendar arithmetic on the month key). */
 export function shiftMonthValue(month, delta) {
   const [y, m] = month.split("-").map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
 }
 
 export async function syncScheduledLessons(group, month, req) {

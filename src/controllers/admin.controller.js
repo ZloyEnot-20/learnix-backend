@@ -15,7 +15,7 @@ import {
 } from "../services/admin.service.js"
 
 export const dashboard = asyncHandler(async (req, res) => {
-  const stats = await getDashboardStats(tenantFilter(req))
+  const stats = await getDashboardStats(tenantFilter(req), req.user)
   res.json(stats)
 })
 

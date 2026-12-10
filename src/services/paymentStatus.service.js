@@ -3,9 +3,11 @@ export function derivePaymentStatus(amount, paidAmount = 0, dueDate) {
   const paid = Math.max(0, paidAmount ?? 0)
   const expected = Math.max(0, amount ?? 0)
   if (paid >= expected && expected > 0) return "paid"
-  if (paid > 0) return "partial"
   const overdue = dueDate && new Date(dueDate).getTime() < Date.now()
-  return overdue ? "overdue" : "pending"
+  // Past due always wins over partial — remaining balance is overdue.
+  if (overdue) return "overdue"
+  if (paid > 0) return "partial"
+  return "pending"
 }
 
 /** Effective collected amount (supports legacy records without paidAmount). */

@@ -1,5 +1,6 @@
 import { Expense } from "../models/Expense.js"
 import { ExpenseCategory } from "../models/ExpenseCategory.js"
+import { User } from "../models/User.js"
 import { asyncHandler } from "../utils/asyncHandler.js"
 import { ApiError } from "../utils/ApiError.js"
 import { tenantFilter, withOrgId } from "../services/tenantScope.service.js"
@@ -35,7 +36,84 @@ export const createExpenseCategory = asyncHandler(async (req, res) => {
       sortOrder: 200,
     }),
   )
+
+  await recordAudit({
+    req,
+    action: "create",
+    category: "expenses",
+    targetType: "expense_category",
+    targetId: category._id,
+    targetLabel: category.name,
+  })
+
   res.status(201).json(category.toSafeJSON())
+})
+
+export const updateExpenseCategory = asyncHandler(async (req, res) => {
+  if (!isAdminType(req.user.type)) throw ApiError.forbidden()
+  const orgId = req.user.orgId
+  if (!orgId) throw ApiError.badRequest("Organization required")
+
+  const category = await ExpenseCategory.findOne({
+    _id: req.params.id,
+    orgId,
+    archived: { $ne: true },
+  })
+  if (!category) throw ApiError.notFound("Category not found")
+
+  if (req.body.name !== undefined) {
+    const name = String(req.body.name ?? "").trim()
+    if (!name) throw ApiError.badRequest("Name is required")
+    category.name = name
+  }
+
+  await category.save()
+
+  await recordAudit({
+    req,
+    action: "update",
+    category: "expenses",
+    targetType: "expense_category",
+    targetId: category._id,
+    targetLabel: category.name,
+  })
+
+  res.json(category.toSafeJSON())
+})
+
+export const deleteExpenseCategory = asyncHandler(async (req, res) => {
+  if (!isAdminType(req.user.type)) throw ApiError.forbidden()
+  const orgId = req.user.orgId
+  if (!orgId) throw ApiError.badRequest("Organization required")
+
+  const category = await ExpenseCategory.findOne({
+    _id: req.params.id,
+    orgId,
+    archived: { $ne: true },
+  })
+  if (!category) throw ApiError.notFound("Category not found")
+
+  const activeCount = await ExpenseCategory.countDocuments({
+    orgId,
+    archived: { $ne: true },
+  })
+  if (activeCount <= 1) {
+    throw ApiError.badRequest("At least one category is required")
+  }
+
+  category.archived = true
+  await category.save()
+
+  await recordAudit({
+    req,
+    action: "delete",
+    category: "expenses",
+    targetType: "expense_category",
+    targetId: category._id,
+    targetLabel: category.name,
+  })
+
+  res.json({ ok: true })
 })
 
 export const listOrgExpenses = asyncHandler(async (req, res) => {
@@ -74,9 +152,12 @@ export const createExpense = asyncHandler(async (req, res) => {
   const date = req.body.date ? new Date(req.body.date) : new Date()
   if (Number.isNaN(date.getTime())) throw ApiError.badRequest("Invalid date")
 
+  const kind = req.body.kind === "income" ? "income" : "expense"
+
   const expense = await Expense.create(
     withOrgId(req, {
       amount,
+      kind,
       categoryId: category._id,
       date,
       method,
@@ -101,6 +182,100 @@ export const createExpense = asyncHandler(async (req, res) => {
       createdByName: req.user.name ?? null,
     }),
   )
+})
+
+export const updateExpense = asyncHandler(async (req, res) => {
+  const orgId = req.user.orgId
+  if (!orgId) throw ApiError.badRequest("Organization required")
+
+  const expense = await Expense.findOne({ ...tenantFilter(req), _id: req.params.id })
+  if (!expense) throw ApiError.notFound("Expense not found")
+
+  if (req.body.amount !== undefined) {
+    const amount = Number(req.body.amount)
+    if (!(amount >= 0)) throw ApiError.badRequest("Amount is required")
+    expense.amount = amount
+  }
+
+  if (req.body.method !== undefined) {
+    if (!["cash", "card", "transfer"].includes(req.body.method)) {
+      throw ApiError.badRequest("method must be cash, card, or transfer")
+    }
+    expense.method = req.body.method
+  }
+
+  let categoryName = null
+  if (req.body.categoryId !== undefined) {
+    const category = await ExpenseCategory.findOne({
+      _id: req.body.categoryId,
+      orgId,
+      archived: { $ne: true },
+    })
+    if (!category) throw ApiError.badRequest("Category not found")
+    expense.categoryId = category._id
+    categoryName = category.name
+  } else {
+    const category = await ExpenseCategory.findOne({ _id: expense.categoryId, orgId })
+    categoryName = category?.name ?? null
+  }
+
+  if (req.body.date !== undefined) {
+    const date = new Date(req.body.date)
+    if (Number.isNaN(date.getTime())) throw ApiError.badRequest("Invalid date")
+    expense.date = date
+  }
+
+  if (req.body.comment !== undefined) {
+    const comment = String(req.body.comment ?? "").trim()
+    expense.comment = comment || undefined
+  }
+
+  if (req.body.kind !== undefined) {
+    expense.kind = req.body.kind === "income" ? "income" : "expense"
+  }
+
+  await expense.save()
+
+  await recordAudit({
+    req,
+    action: "update",
+    category: "expenses",
+    targetType: "expense",
+    targetId: expense._id,
+    targetLabel: `${expense.amount}`,
+    details: { categoryId: expense.categoryId, method: expense.method, kind: expense.kind },
+  })
+
+  const creator = await User.findById(expense.createdBy).select("name")
+
+  res.json(
+    expense.toSafeJSON({
+      categoryName,
+      createdByName: creator?.name ?? null,
+    }),
+  )
+})
+
+export const deleteExpense = asyncHandler(async (req, res) => {
+  const orgId = req.user.orgId
+  if (!orgId) throw ApiError.badRequest("Organization required")
+
+  const expense = await Expense.findOne({ ...tenantFilter(req), _id: req.params.id })
+  if (!expense) throw ApiError.notFound("Expense not found")
+
+  await expense.deleteOne()
+
+  await recordAudit({
+    req,
+    action: "delete",
+    category: "expenses",
+    targetType: "expense",
+    targetId: expense._id,
+    targetLabel: `${expense.amount}`,
+    details: { categoryId: expense.categoryId, method: expense.method },
+  })
+
+  res.json({ ok: true })
 })
 
 export const cashSummary = asyncHandler(async (req, res) => {

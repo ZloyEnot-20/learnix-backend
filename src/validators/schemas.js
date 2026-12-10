@@ -24,6 +24,7 @@ export const loginSchema = {
   body: z.object({
     login: z.string().min(1).max(64),
     password: z.string().min(1).max(128),
+    orgId: z.string().min(1).optional(),
   }),
 }
 
@@ -63,7 +64,7 @@ export const createGroupSchema = {
       name: z.string().min(1).max(120),
       description: z.string().max(500).optional(),
       teacherId: z.string().optional(),
-      subjectId: z.string().min(1).optional(),
+      subjectId: z.string().min(1),
       studentIds: z.array(z.string()).optional(),
       monthlyFee: z.number().nonnegative().optional(),
       roomId: z.string().min(1).nullable().optional(),
@@ -376,7 +377,7 @@ export const assignPhoneEntrySchema = {
 export const phoneLookupSchema = {
   body: z.object({
     phone: z.string().min(5).max(30),
-    orgId: z.string().min(1).optional(),
+    orgId: z.string().min(1),
   }),
 }
 const publicPhoneBody = z.object({
@@ -445,6 +446,7 @@ export const createPaymentSchema = {
     periodMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
     periodLabel: z.string().min(1).max(60),
     dueDate: z.coerce.date(),
+    paidDate: z.coerce.date().optional(),
     method: z.enum(["cash", "card", "transfer"]).optional(),
     discountAmount: z.number().nonnegative().optional(),
     status: z.enum(["pending", "partial", "paid", "overdue"]).optional(),
@@ -467,6 +469,7 @@ export const recordPaymentSchema = {
   body: z.object({
     paidAmount: z.number().positive().optional(),
     method: z.enum(["cash", "card", "transfer"]).optional(),
+    paidDate: z.coerce.date().optional(),
   }),
 }
 /** Batch finance summaries: ?ids=id1,id2,... (max 200). */
@@ -1004,8 +1007,10 @@ export const createUserSchema = {
         "teacher",
       ])
       .optional(),
-  }).refine((b) => Boolean(b.roleKey || b.type), {
-    message: "roleKey or type is required",
+    teaches: z.boolean().optional(),
+    roleId: z.string().min(1).optional(),
+  }).refine((b) => Boolean(b.roleKey || b.type || b.roleId), {
+    message: "roleKey, roleId or type is required",
   }),
 }
 

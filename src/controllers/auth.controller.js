@@ -26,10 +26,51 @@ function tokensFor(user) {
   }
 }
 
+async function resolveEnglishAccess(user) {
+  if (!user?.orgId || user.type === "super_admin") {
+    return { hasEnglishCurriculum: true, teachesEnglish: true }
+  }
+  const { Group } = await import("../models/Group.js")
+  const { Subject } = await import("../models/Subject.js")
+  const englishSubjects = await Subject.find({ orgId: user.orgId, isEnglish: true }).select("_id")
+  const englishIds = englishSubjects.map((s) => s._id)
+  if (!englishIds.length) {
+    return { hasEnglishCurriculum: false, teachesEnglish: false }
+  }
+  const orgHasEnglishGroup = await Group.exists({
+    orgId: user.orgId,
+    subjectId: { $in: englishIds },
+  })
+  const hasEnglishCurriculum = Boolean(orgHasEnglishGroup)
+  if (user.type === "teacher") {
+    const teachesEnglish = Boolean(
+      await Group.exists({
+        orgId: user.orgId,
+        teacherId: String(user._id),
+        subjectId: { $in: englishIds },
+      }),
+    )
+    return { hasEnglishCurriculum, teachesEnglish }
+  }
+  if (user.type === "student") {
+    const teachesEnglish = Boolean(
+      user.groupId &&
+        (await Group.exists({
+          orgId: user.orgId,
+          _id: user.groupId,
+          subjectId: { $in: englishIds },
+        })),
+    )
+    return { hasEnglishCurriculum, teachesEnglish }
+  }
+  return { hasEnglishCurriculum, teachesEnglish: hasEnglishCurriculum }
+}
+
 /** Same shape as GET /auth/me — resolved RBAC, not raw legacy grants. */
 async function authUserPayload(user) {
   const { resolveUserAccess } = await import("../services/rbac.service.js")
   const access = await resolveUserAccess(user)
+  const english = await resolveEnglishAccess(user)
   const safe = user.toSafeJSON()
   return {
     ...safe,
@@ -37,6 +78,8 @@ async function authUserPayload(user) {
     teaches: access.teaches,
     permissions: access.permissions,
     legacyPermissions: access.legacyPermissions,
+    hasEnglishCurriculum: english.hasEnglishCurriculum,
+    teachesEnglish: english.teachesEnglish,
   }
 }
 
@@ -73,11 +116,26 @@ export const login = asyncHandler(async (req, res) => {
   }
   if (orgId) query.orgId = orgId
 
-  const user = await User.findOne(query).select("+passwordHash")
+  // Same login can exist in multiple centers — pick the account whose password
+  // matches. If several match (unlikely), require orgId.
+  const candidates = await User.find(query).select("+passwordHash")
+  const matches = []
+  for (const candidate of candidates) {
+    if (candidate.deletedAt) continue
+    if (await verifyPassword(candidate.passwordHash, password)) {
+      matches.push(candidate)
+    }
+  }
 
-  const ok = user ? await verifyPassword(user.passwordHash, password) : false
-  if (!user || !ok) throw ApiError.unauthorized("Invalid login or password")
-  if (user.deletedAt) throw ApiError.forbidden("This account has been deactivated")
+  if (matches.length === 0) throw ApiError.unauthorized("Invalid login or password")
+  if (matches.length > 1) {
+    throw ApiError.badRequest("Multiple centers match this login. Choose a center.", {
+      code: "ORG_REQUIRED",
+      orgs: matches.map((u) => ({ orgId: u.orgId, name: u.name, type: u.type })),
+    })
+  }
+
+  const user = matches[0]
 
   if (!user.login && user.email) await ensureLoginField(user)
 

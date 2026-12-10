@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { protect } from "../middleware/protect.js"
-import { isStaff, isAdmin } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import { z } from "zod"
 import * as ctrl from "../controllers/room.controller.js"
@@ -24,8 +24,9 @@ const updateBody = {
   }),
 }
 
+// Catalog read: any staff (group forms need rooms without settings.view).
 router.get("/", ctrl.listRooms)
-router.post("/", isAdmin, validate(createBody), ctrl.createRoom)
-router.patch("/:id", isAdmin, validate(updateBody), ctrl.updateRoom)
+router.post("/", requirePermission("settings", "create"), validate(createBody), ctrl.createRoom)
+router.patch("/:id", requirePermission("settings", "update"), validate(updateBody), ctrl.updateRoom)
 
 export default router

@@ -36,17 +36,16 @@ function assertAccess(req, doc) {
 }
 
 async function findPhoneEntryTest(phone, orgId) {
+  if (!orgId) return null
   const normalized = normalizePhone(phone)
   if (!isValidPhone(normalized)) return null
 
-  const userFilter = { type: "student", phone: normalized }
-  if (orgId) userFilter.orgId = orgId
-  const user = await User.findOne(userFilter)
+  const user = await User.findOne({ type: "student", phone: normalized, orgId })
   if (!user) return null
 
-  const testFilter = { studentId: user._id, source: "phone" }
-  if (orgId) testFilter.orgId = orgId
-  return EntryTest.findOne(testFilter).sort({ assignedAt: -1 })
+  return EntryTest.findOne({ studentId: user._id, source: "phone", orgId }).sort({
+    assignedAt: -1,
+  })
 }
 
 async function assertPhoneEntryTest(id, phone) {
@@ -166,12 +165,16 @@ export const registerEntryTestCandidateHandler = asyncHandler(async (req, res) =
   })
 })
 
-/** Public: look up a phone-based entry test (no auth). */
+/** Public: look up a phone-based entry test (no auth). Requires orgId. */
 export const lookupByPhone = asyncHandler(async (req, res) => {
-  const orgId = req.body.orgId?.trim() || undefined
+  const orgId = req.body.orgId?.trim()
+  if (!orgId) throw ApiError.badRequest("Organization is required")
   const doc = await findPhoneEntryTest(req.body.phone, orgId)
   if (!doc) throw ApiError.notFound("No entry test found for this phone number")
-  res.json(await serializeEntryTestById(doc))
+  const serialized = await serializeEntryTestById(doc)
+  // Public response must not leak staff-only PII across tenants.
+  if (serialized) delete serialized.studentEmail
+  res.json(serialized)
 })
 
 export const deleteEntryTest = asyncHandler(async (req, res) => {

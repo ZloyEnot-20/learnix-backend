@@ -1,7 +1,7 @@
 import { Router } from "express"
 import * as ctrl from "../controllers/controlWork.controller.js"
 import { protect } from "../middleware/protect.js"
-import { isStaff } from "../middleware/authorize.js"
+import { isStaff, requirePermission } from "../middleware/authorize.js"
 import { validate } from "../middleware/validate.js"
 import {
   completeControlWorkStepSchema,
@@ -29,10 +29,32 @@ router.post(
   ctrl.completeControlWorkStep,
 )
 
-router.get("/", isStaff, ctrl.listControlWorks)
-router.post("/", isStaff, validate(createControlWorkSchema), ctrl.createControlWork)
-router.get("/submissions", isStaff, ctrl.listControlWorkSubmissions)
+router.get(
+  "/",
+  isStaff,
+  requirePermission("homework", "view", { needScope: "own" }),
+  ctrl.listControlWorks,
+)
+router.post(
+  "/",
+  isStaff,
+  requirePermission("homework", "create"),
+  validate(createControlWorkSchema),
+  ctrl.createControlWork,
+)
+router.get(
+  "/submissions",
+  isStaff,
+  requirePermission("homework", "view", { needScope: "own" }),
+  ctrl.listControlWorkSubmissions,
+)
 router.get("/:id", validate(idParamSchema), ctrl.getControlWork)
-router.delete("/:id", isStaff, validate(idParamSchema), ctrl.deleteControlWork)
+router.delete(
+  "/:id",
+  isStaff,
+  requirePermission("homework", "delete"),
+  validate(idParamSchema),
+  ctrl.deleteControlWork,
+)
 
 export default router

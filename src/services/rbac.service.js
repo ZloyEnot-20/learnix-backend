@@ -2,7 +2,14 @@ import { Role } from "../models/Role.js"
 import { User } from "../models/User.js"
 import { PRESET_ROLES, parsePermission } from "../constants/rbac.js"
 import { USER_TYPES } from "../constants/userTypes.js"
-import { normalizePermissions } from "./permissions.service.js"
+import { STAFF_PERMISSION_VALUES } from "../constants/staffPermissions.js"
+import {
+  isRbacPermissionKey,
+  normalizePermissions,
+  normalizeUserStoredPermissions,
+} from "./permissions.service.js"
+
+const LEGACY_SET = new Set(STAFF_PERMISSION_VALUES)
 
 export async function ensureOrgPresetRoles(orgId) {
   if (!orgId) return []
@@ -93,7 +100,7 @@ export async function resolveUserAccess(user) {
       role: { id: null, key: "super_admin", name: "Super admin" },
       teaches: false,
       permissions: PRESET_ROLES.owner.permissions,
-      legacyPermissions: normalizePermissions(user.permissions),
+      legacyPermissions: normalizeUserStoredPermissions(user.permissions),
     }
   }
 
@@ -107,23 +114,37 @@ export async function resolveUserAccess(user) {
       ? user.teaches
       : user.type === USER_TYPES.TEACHER || role?.teachesDefault === true
 
-  const legacyPermissions = normalizePermissions(user.permissions)
+  const stored = normalizeUserStoredPermissions(user.permissions)
+  const legacyOnly = stored.filter((p) => LEGACY_SET.has(p))
+  const rbacExtras = stored.filter((p) => isRbacPermissionKey(p))
 
   if (!role) {
+    const base = legacyPermissionsForType(user)
     return {
       role: null,
       teaches,
-      permissions: legacyPermissionsForType(user),
-      legacyPermissions,
+      permissions: mergeRbacExtras(applyLegacyPermissionGrants(base, legacyOnly), rbacExtras),
+      legacyPermissions: stored,
     }
   }
 
   return {
     role: { id: role._id, key: role.key, name: role.name },
     teaches,
-    permissions: applyLegacyPermissionGrants(role.permissions, legacyPermissions),
-    legacyPermissions,
+    permissions: mergeRbacExtras(
+      applyLegacyPermissionGrants(role.permissions, legacyOnly),
+      rbacExtras,
+    ),
+    legacyPermissions: stored,
   }
+}
+
+function mergeRbacExtras(basePermissions, extras) {
+  const out = Array.isArray(basePermissions) ? [...basePermissions] : []
+  for (const p of extras ?? []) {
+    if (typeof p === "string" && p && !out.includes(p)) out.push(p)
+  }
+  return out
 }
 
 /**
