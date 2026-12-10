@@ -1,4 +1,5 @@
 import { Lead } from "../models/Lead.js"
+import { LeadCounter } from "../models/LeadCounter.js"
 import {
   DEFAULT_COLUMN_COLOR,
   DEFAULT_LEAD_STAGES,
@@ -16,6 +17,52 @@ import { ApiError } from "../utils/ApiError.js"
 import { hasStaffPermission } from "./permissions.service.js"
 import { hasRbacPermission } from "./rbac.service.js"
 import { assertTenantDoc, tenantFilter, withOrgId } from "./tenantScope.service.js"
+
+const LEAD_NAME_MAX = 120
+const TRAILING_LEAD_NUMBER_RE = /\s*#\d+\s*$/
+
+/** Strip a previous `#N` suffix so recreate/import doesn't stack numbers. */
+function baseLeadName(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(TRAILING_LEAD_NUMBER_RE, "")
+    .trim()
+}
+
+/** `Name #42`, truncated to schema maxlength. */
+function nameWithLeadNumber(baseName, number) {
+  const suffix = ` #${number}`
+  const maxBase = Math.max(1, LEAD_NAME_MAX - suffix.length)
+  const base = String(baseName || "").trim().slice(0, maxBase) || "Lead"
+  return `${base}${suffix}`
+}
+
+/**
+ * Next org-scoped lead number. Bootstraps from max(existing.number) on first use
+ * so restarts / missing counters stay contiguous with historical data.
+ */
+async function allocateLeadNumber(orgId) {
+  const existing = await LeadCounter.findById(orgId).select("_id").lean()
+  if (!existing) {
+    const maxRow = await Lead.findOne({ orgId, number: { $type: "number" } })
+      .sort({ number: -1 })
+      .select("number")
+      .lean()
+    const start = Number(maxRow?.number) > 0 ? Number(maxRow.number) : 0
+    try {
+      await LeadCounter.create({ _id: orgId, seq: start })
+    } catch (err) {
+      // Concurrent bootstrap — continue to $inc below.
+      if (err?.code !== 11000) throw err
+    }
+  }
+  const doc = await LeadCounter.findOneAndUpdate(
+    { _id: orgId },
+    { $inc: { seq: 1 } },
+    { new: true, upsert: true },
+  )
+  return doc.seq
+}
 
 const ACTIVE_STAGE_FILTER = { deletedAt: null }
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/
@@ -260,6 +307,16 @@ export async function deleteStage(req, stageId) {
   return stage.toSafeJSON()
 }
 
+/** Inclusive day bounds for YYYY-MM-DD; full timestamps parse as Date. */
+function parseCreatedAtBound(value, edge) {
+  const raw = String(value ?? "").trim()
+  if (!raw) return new Date(NaN)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return new Date(`${raw}T${edge === "end" ? "23:59:59.999" : "00:00:00.000"}`)
+  }
+  return new Date(raw)
+}
+
 function buildLeadFilter(req, query = {}) {
   const filter = { ...tenantFilter(req) }
   if (query.stageId) filter.stageId = query.stageId
@@ -268,8 +325,8 @@ function buildLeadFilter(req, query = {}) {
   if (query.subjectId) filter.subjectId = query.subjectId
   if (query.from || query.to) {
     filter.createdAt = {}
-    if (query.from) filter.createdAt.$gte = new Date(query.from)
-    if (query.to) filter.createdAt.$lte = new Date(query.to)
+    if (query.from) filter.createdAt.$gte = parseCreatedAtBound(query.from, "start")
+    if (query.to) filter.createdAt.$lte = parseCreatedAtBound(query.to, "end")
   }
   if (query.q) {
     const q = String(query.q).trim()
@@ -388,9 +445,12 @@ export async function createLead(req, input) {
   if (!newStage) throw ApiError.badRequest("No pipeline stages configured")
 
   const source = LEAD_SOURCES.includes(input.source) ? input.source : "other"
+  const number = await allocateLeadNumber(orgId)
+  const name = nameWithLeadNumber(baseLeadName(input.name), number)
   const lead = await Lead.create(
     withOrgId(req, {
-      name: String(input.name).trim(),
+      number,
+      name,
       phone: String(input.phone).trim(),
       parentName: input.parentName ? String(input.parentName).trim() : "",
       parentPhone: input.parentPhone ? String(input.parentPhone).trim() : "",

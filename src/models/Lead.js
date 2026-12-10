@@ -42,6 +42,8 @@ const leadSchema = new mongoose.Schema(
   {
     _id: { type: String, default: () => uid("lead") },
     orgId: { type: String, required: true, index: true },
+    /** Org-scoped sequential number assigned on create (#1, #2, …). */
+    number: { type: Number, default: null, min: 1 },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     phone: { type: String, required: true, trim: true, maxlength: 40 },
     parentName: { type: String, default: "", trim: true, maxlength: 120 },
@@ -78,12 +80,14 @@ leadSchema.index({ orgId: 1, stageId: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, assigneeId: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, source: 1, createdAt: -1 })
 leadSchema.index({ orgId: 1, phone: 1 })
+leadSchema.index({ orgId: 1, number: 1 }, { unique: true, partialFilterExpression: { number: { $type: "number" } } })
 leadSchema.index({ orgId: 1, "followUps.dueAt": 1, "followUps.cancelledAt": 1 })
 
 leadSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
     id: this._id,
     orgId: this.orgId,
+    number: this.number ?? null,
     name: this.name,
     phone: this.phone,
     parentName: this.parentName || "",
