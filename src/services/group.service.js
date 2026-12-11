@@ -26,7 +26,9 @@ export function groupListFilter(req) {
   const filter = opsFilter(req)
   if (
     req.user?.type === USER_TYPES.TEACHER &&
-    !hasStaffPermission(req, STAFF_PERMISSIONS.GROUPS_VIEW_ALL)
+    !hasStaffPermission(req, STAFF_PERMISSIONS.GROUPS_VIEW_ALL) &&
+    // Payments "all" should surface every group in finance (shared admin group cache).
+    !hasStaffPermission(req, STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL)
   ) {
     return { ...filter, teacherId: req.user.id }
   }
@@ -64,26 +66,37 @@ export async function teacherGroupIds(req) {
 export async function studentListFilter(req) {
   const filter = { type: "student", ...opsFilter(req) }
   if (req.user?.type === USER_TYPES.TEACHER) {
-    if (hasStaffPermission(req, STAFF_PERMISSIONS.STUDENTS_VIEW_ALL)) return filter
+    if (
+      hasStaffPermission(req, STAFF_PERMISSIONS.STUDENTS_VIEW_ALL) ||
+      hasStaffPermission(req, STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL)
+    ) {
+      return filter
+    }
     const groupIds = await teacherOwnGroupIds(req)
     filter.groupId = { $in: groupIds }
   }
   return filter
 }
 
-export async function assertTeacherStudentAccess(req, student) {
+export async function assertTeacherStudentAccess(req, student, opts) {
   if (req.user?.type !== USER_TYPES.TEACHER) return
   if (hasStaffPermission(req, STAFF_PERMISSIONS.STUDENTS_VIEW_ALL)) return
+  if (opts?.alsoAllow && hasStaffPermission(req, opts.alsoAllow)) return
   if (!student?.groupId) {
     throw ApiError.forbidden("You don't have access to this student")
   }
   const group = await Group.findById(student.groupId)
-  assertTeacherGroupAccess(req, group)
+  assertTeacherGroupAccess(req, group, opts)
 }
 
-export function assertTeacherGroupAccess(req, group) {
+/**
+ * @param {{ alsoAllow?: string }} [opts] Extra legacy/RBAC view-all key that also unlocks the group
+ *   (e.g. payments.view_all for finance actions without granting groups.view_all everywhere).
+ */
+export function assertTeacherGroupAccess(req, group, opts) {
   if (req.user?.type !== USER_TYPES.TEACHER) return
   if (hasStaffPermission(req, STAFF_PERMISSIONS.GROUPS_VIEW_ALL)) return
+  if (opts?.alsoAllow && hasStaffPermission(req, opts.alsoAllow)) return
   if (group.teacherId !== req.user.id) {
     throw ApiError.forbidden("You don't have access to this group")
   }

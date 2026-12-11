@@ -28,6 +28,13 @@ function tuitionPaymentComment(studentName) {
   return name ? `оплата учебы: ${name}` : "оплата учебы"
 }
 
+/** Payments "view all" may touch any org group without granting groups.view_all elsewhere. */
+const PAYMENT_GROUP_ACCESS = { alsoAllow: STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL }
+
+function assertPaymentGroup(groupId, req) {
+  return assertOrgGroup(groupId, req, PAYMENT_GROUP_ACCESS)
+}
+
 async function paymentsWithCreatedByName(payments) {
   const userIds = [
     ...new Set(payments.map((p) => p.createdBy).filter(Boolean).map(String)),
@@ -70,7 +77,7 @@ export const listPayments = asyncHandler(async (req, res) => {
   const filter = { ...opsFilter(req) }
   if (req.query.studentId) filter.studentId = req.query.studentId
   if (req.query.groupId) {
-    await assertOrgGroup(req.query.groupId, req)
+    await assertPaymentGroup(req.query.groupId, req)
     filter.groupId = req.query.groupId
   } else {
     const ids = await resourceGroupIds(req, STAFF_PERMISSIONS.PAYMENTS_VIEW_ALL)
@@ -82,7 +89,7 @@ export const listPayments = asyncHandler(async (req, res) => {
 })
 
 export const createPayment = asyncHandler(async (req, res) => {
-  if (req.body.groupId) await assertOrgGroup(req.body.groupId, req)
+  if (req.body.groupId) await assertPaymentGroup(req.body.groupId, req)
 
   const amount = Math.max(0, req.body.amount ?? 0)
   let paidAmount = Math.max(0, req.body.paidAmount ?? 0)
@@ -169,7 +176,7 @@ export const createPayment = asyncHandler(async (req, res) => {
 
 export const updatePayment = asyncHandler(async (req, res) => {
   const payment = await assertTenantDoc(Payment, req.params.id, req)
-  await assertOrgGroup(payment.groupId, req)
+  await assertPaymentGroup(payment.groupId, req)
 
   if (req.body.amount !== undefined) {
     payment.amount = Math.max(0, Number(req.body.amount) || 0)
@@ -234,7 +241,7 @@ export const updatePayment = asyncHandler(async (req, res) => {
 
 export const deletePayment = asyncHandler(async (req, res) => {
   const payment = await assertTenantDoc(Payment, req.params.id, req)
-  await assertOrgGroup(payment.groupId, req)
+  await assertPaymentGroup(payment.groupId, req)
   await Payment.findByIdAndDelete(payment._id)
 
   await recordAudit({
@@ -251,7 +258,7 @@ export const deletePayment = asyncHandler(async (req, res) => {
 
 export const markPaid = asyncHandler(async (req, res) => {
   const payment = await assertTenantDoc(Payment, req.params.id, req)
-  await assertOrgGroup(payment.groupId, req)
+  await assertPaymentGroup(payment.groupId, req)
   if (!payment) throw ApiError.notFound("Payment not found")
 
   const currentPaid = effectivePaidAmount(payment)
@@ -311,7 +318,7 @@ export const markPaid = asyncHandler(async (req, res) => {
 
 export const markUnpaid = asyncHandler(async (req, res) => {
   const payment = await assertTenantDoc(Payment, req.params.id, req)
-  await assertOrgGroup(payment.groupId, req)
+  await assertPaymentGroup(payment.groupId, req)
   payment.paidAmount = 0
   payment.status = derivePaymentStatus(payment.amount, 0, payment.dueDate)
   payment.paidDate = undefined
@@ -358,7 +365,7 @@ function accumulateGroupFinanceSummary(summary, payment) {
 
 /** Finance summary for a group. */
 export const groupFinanceSummary = asyncHandler(async (req, res) => {
-  await assertOrgGroup(req.params.id, req)
+  await assertPaymentGroup(req.params.id, req)
   const payments = await Payment.find({ groupId: req.params.id, ...opsFilter(req) })
   const summary = emptyGroupFinanceSummary()
   for (const p of payments) accumulateGroupFinanceSummary(summary, p)

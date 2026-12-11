@@ -67,10 +67,10 @@ export async function findOrgGroup(groupId, req) {
   return Group.findOne(filter)
 }
 
-export async function assertOrgGroup(groupId, req) {
+export async function assertOrgGroup(groupId, req, opts) {
   const group = await findOrgGroup(groupId, req)
   if (!group) throw ApiError.forbidden("Group not found in your organization")
-  assertTeacherGroupAccess(req, group)
+  assertTeacherGroupAccess(req, group, opts)
   return group
 }
 

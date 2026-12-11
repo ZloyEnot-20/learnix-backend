@@ -6,6 +6,47 @@ const LEGACY_SET = new Set(STAFF_PERMISSION_VALUES)
 const RBAC_MODULE_SET = new Set(RBAC_MODULES)
 const RBAC_ACTION_SET = new Set(RBAC_ACTIONS)
 
+/** Map non-RBAC staff modules onto RBAC modules (keep in sync with rbac.service). */
+const LEGACY_MODULE_ALIAS = {
+  control_works: "homework",
+  entry_tests: "leads",
+  bot: "settings",
+  notifications: "students",
+  audit: "staff",
+}
+
+function resolveLegacyModule(rawModule) {
+  return LEGACY_MODULE_ALIAS[rawModule] ?? rawModule
+}
+
+/**
+ * UI "all" is stored as RBAC `module.view` / `module.create`, while scoping still
+ * asks for legacy `module.view_all` / `module.manage`. Bridge those checks.
+ */
+function rbacSatisfiesLegacyPermission(permissionPool, legacyPermission) {
+  if (!Array.isArray(permissionPool) || typeof legacyPermission !== "string") return false
+
+  if (legacyPermission.endsWith(".view_all")) {
+    const module = resolveLegacyModule(legacyPermission.slice(0, -".view_all".length))
+    return (
+      permissionPool.includes(`${module}.view`) ||
+      permissionPool.includes(`${module}.view:all`)
+    )
+  }
+
+  if (legacyPermission.endsWith(".manage")) {
+    const module = resolveLegacyModule(legacyPermission.slice(0, -".manage".length))
+    // Legacy manage expands to view/create/update/delete (all-scope).
+    return ["view", "create", "update", "delete"].some(
+      (action) =>
+        permissionPool.includes(`${module}.${action}`) ||
+        permissionPool.includes(`${module}.${action}:all`),
+    )
+  }
+
+  return false
+}
+
 export function isRbacPermissionKey(raw) {
   const parsed = parsePermission(raw)
   if (!parsed) return false
@@ -51,12 +92,13 @@ export function hasStaffPermission(req, permission) {
     return true
   }
   if (req.user.type === USER_TYPES.TEACHER) {
-    const perms = userPermissions(req.user)
-    if (perms.includes(permission)) return true
-    // Also honour resolved RBAC attached on the request.
-    if (Array.isArray(req.user.rbacPermissions) && req.user.rbacPermissions.includes(permission)) {
-      return true
-    }
+    const stored = userPermissions(req.user)
+    const rbac = Array.isArray(req.user.rbacPermissions) ? req.user.rbacPermissions : []
+    const pool = stored.length || rbac.length ? [...new Set([...stored, ...rbac])] : []
+
+    if (pool.includes(permission)) return true
+    // RBAC matrix "all" is stored as `module.view`, not legacy `module.view_all`.
+    if (rbacSatisfiesLegacyPermission(pool, permission)) return true
     return false
   }
   return false
